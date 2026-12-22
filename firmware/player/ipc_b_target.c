@@ -426,6 +426,12 @@ static int b_cmd_wait(uint32_t seq)
                    "bstall %u)", (unsigned)cmd, log_now_ms() - t0,
                    (unsigned)CTRL[IPC_C_BSTATE], (int)CTRL[IPC_C_BERR],
                    (unsigned)CTRL[IPC_C_BSTALL]);
+        /* B does not answer: its decoder is stuck (a file it cannot parse).
+         * Reset it now, so the next start (the player goes on with the next
+         * track of a list) gets a fresh core and a reloaded overlay, not
+         * another timeout. */
+        ap_core_b_stop();
+        s_ovl_loaded = 0;
         return -1;
     }
     if (CTRL[IPC_C_BSTATE] != IPC_BS_OPEN) {
@@ -938,9 +944,9 @@ int ipc_b_start(const ipc_b_track_t *track, int fade_in)
 
         extern int dac_last_step(void);
 
-        log_printf("audio: configure %lu ms%s rc %d step %d",
+        log_printf("audio: configure %lu ms%s rc %d step %d pdn %d",
                    log_now_ms() - t0, rc != 0 ? " fail" : "", rc,
-                   dac_last_step());
+                   dac_last_step(), g_ao_pdn_tries);
         if (rc != 0) {
             dac_delay_set_pump(0);
             g_state = IPC_B_FAULT;
@@ -1025,13 +1031,16 @@ int ipc_b_pause(int paused)
     }
     sh_set(IPC_SH_STATE, g_paused ? IPC_SH_PAUSE : IPC_SH_RUN);
     if (!g_paused) {
+        /* Unmask + kick first, then fade in, as a start does: the ring kept
+         * the frames from before the pause and the volume is still at the
+         * pause's faded-out level, so the fade is heard (with the feeder
+         * held through it, the sound came back at full level at the end of
+         * the fade). On a still-dry ring the ISR masks itself again until
+         * B's next write re-arms it. */
+        rknano_i2s_hold(0);
         dac_delay_set_pump(bfs_poll);
         audio_output_fade_in();
         dac_delay_set_pump(0);
-        /* Unmask + kick once the stream has had the fade to refill the ring
-         * (the ISR masks itself again on a still-dry ring; B re-arms it on
-         * its next write). */
-        rknano_i2s_hold(0);
     }
     log_printf("ipc: pause %d ring %ld", paused ? 1 : 0,
                (long)(CTRL[IPC_SH_WR] - CTRL[IPC_SH_RD]) / 8);

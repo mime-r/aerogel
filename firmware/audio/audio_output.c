@@ -75,6 +75,9 @@ static int s_fade_ms;
  * configure()'s unmute ramp instead. */
 static int s_dac_ready;
 
+/* PDN_DONE tries of the last rate set, for the LOG (audio_output.h). */
+int g_ao_pdn_tries;
+
 /* Last configured format — the stock FUN_03056550 early-exit: a re-open
  * at the SAME format keeps the DAC/I2S state instead of re-running the
  * bring-up (no I2S reset, no ~200 ms of init delays, no click). */
@@ -227,6 +230,31 @@ static int ao_configure_rate(uint32_t rate_hz)
     if (i2c0_scan() < 0)
         return DAC_ERR_NOCHIP;
 
+    /* A new rate while the DAC is up (the previous configure() powered the
+     * amplifier and the serial port): DS1156 4.1.7 / 5.5.1 want PDN_HP
+     * first, PDN_DONE, then PDN_ASP, before the port's clocks or its rate
+     * change (else "the CS43198 enters an unresponsive state"). The 0xF6
+     * below used to drop both at once, after SCLK/LRCK had moved. */
+    i = 0;
+    if (s_dac_ready) {
+        uint8_t st = 0;
+
+        /* The stop turned TX off. PDN_DONE follows the end of the stop's
+         * mute ramp, which the DAC steps by the serial clocks: without them
+         * it never came, and the device LOG shows the whole 100-try wait at
+         * every rate change. Run TX at the old rate for the wait (an empty
+         * FIFO, the volume muted; i2s1_setup() below resets the block). */
+        I2S_XFER = 1;
+        dac_map_write(0x00020000, 0xB6);    /* PDN_HP; ASP, XTAL still up  */
+        for (; i < 100 && !(st & 0x01u); i++) {
+            dac_delay_ms(1);
+            dac_map_read(0, 0x0F0000, &st); /* PDN_DONE_INT (set if masked) */
+        }
+        dac_map_write(0x00020000, 0xF6);    /* then PDN_ASP                */
+        I2S_XFER = 0;
+    }
+    g_ao_pdn_tries = i;
+
     s_step = DAC_STEP_RATE;
     for (i = 0; i < 13; i++) {
         if (dac_rates[i].rate == rate_hz) {
@@ -275,6 +303,9 @@ static int ao_configure_rate(uint32_t rate_hz)
     dac_volume_set(0xFF);                   /* MUTED (stock: 0 dB)         */
     dac_map_write(0x00090003, 0xEC);
     dac_map_write(0x00090004, 0x00);
+    /* ASP_SPRATE while the port is down: DS1156 4.8.1 wants it set before
+     * the port is enabled (it was written after the power-up below). */
+    dac_map_write(0x0001000B, rt->dac);
 
     s_step = DAC_STEP_DAC_REGS3;
     dac_map_write(0x000B0000, 0x1E);
@@ -298,7 +329,6 @@ static int ao_configure_rate(uint32_t rate_hz)
     dac_map_write(0x00010010, 0x00);
 
     s_step = DAC_STEP_VOLUME;
-    dac_map_write(0x0001000B, rt->dac);
     dac_delay_ms(10);
 
     s_step = DAC_STEP_UNMUTE;
