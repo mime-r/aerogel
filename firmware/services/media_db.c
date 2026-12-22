@@ -21,6 +21,7 @@ static uint32_t s_chunk_recs;         /* capacity of s_buf, in records      */
 
 static fs_file_t *s_rd;               /* open slot for media_db_get() */
 static uint32_t   s_rd_count;
+static media_hdr_t s_ok;              /* the last header whose CRC matched */
 
 #ifdef BOARD_AP30
 /* Read-ahead for media_db_get() (issue #16). A library view walks every
@@ -81,12 +82,28 @@ static int read_hdr(int which, media_hdr_t *h)
  * with its own crc field zeroed (so it can cover itself). */
 static int verify_hdr(int which, const media_hdr_t *h)
 {
+#ifdef BOARD_AP30
+    /* Through the read-ahead buffer: 16 KiB per card command instead of one
+     * command per sector (its window is gone afterwards). */
+#define VBUF   RA_BUF
+#define VBYTES RA_BYTES
+    s_ra_len = 0;
+#else
     uint8_t buf[512];
-    fs_file_t *f = fs_open_read(media_db_slot_path(which));
+#define VBUF   buf
+#define VBYTES sizeof buf
+#endif
+    fs_file_t *f;
     uint32_t left = h->count * MEDIA_REC_BYTES, crc = 0;
     media_hdr_t hz = *h;
     long n;
 
+    /* Every library view opens the index. Stream it again only when the
+     * header differs from the last one that matched its CRC (a build takes a
+     * new seq): that pass was most of a view's time. */
+    if (memcmp(h, &s_ok, sizeof s_ok) == 0)
+        return 1;
+    f = fs_open_read(media_db_slot_path(which));
     if (f == 0)
         return 0;
     if (fs_seek(f, (long)MEDIA_HDR_BYTES) < 0) {
@@ -94,12 +111,12 @@ static int verify_hdr(int which, const media_hdr_t *h)
         return 0;
     }
     while (left) {
-        unsigned want = left < sizeof buf ? left : (unsigned)sizeof buf;
+        unsigned want = left < VBYTES ? left : (unsigned)VBYTES;
 
-        n = fs_read(f, buf, want);
+        n = fs_read(f, VBUF, want);
         if (n <= 0 || (unsigned)n > want)
             break;
-        crc = crc32(buf, (uint32_t)n, crc);
+        crc = crc32(VBUF, (uint32_t)n, crc);
         left -= (uint32_t)n;
     }
     fs_close(f);
@@ -107,7 +124,10 @@ static int verify_hdr(int which, const media_hdr_t *h)
         return 0;
     hz.crc = 0;                        /* the CRC excludes its own field */
     crc = crc32(&hz, (uint32_t)sizeof hz, crc);
-    return crc == h->crc;
+    if (crc != h->crc)
+        return 0;
+    s_ok = *h;
+    return 1;
 }
 
 int media_db_begin(void *buf, uint32_t bytes)
@@ -280,11 +300,17 @@ int media_db_get(uint32_t i, media_rec_t *out)
         uint32_t off = MEDIA_HDR_BYTES + i * MEDIA_REC_BYTES;
 
         if (off < s_ra_off || off + MEDIA_REC_BYTES > s_ra_off + s_ra_len) {
+            /* A whole window for a walk (record 0, or the one after the
+             * window), 1 KiB for a record out of order: the rows of a sorted
+             * list each cost a 16 KiB read before. */
+            uint32_t want = (i == 0u || (off >= s_ra_off &&
+                             off <= s_ra_off + s_ra_len)) ? RA_BYTES : 1024u;
+
             s_ra_len = 0;
             s_ra_off = off & ~511u;     /* sector-aligned: bulk reads */
             if (fs_seek(s_rd, (long)s_ra_off) < 0)
                 return FS_ERR_IO;
-            n = fs_read(s_rd, RA_BUF, RA_BYTES);
+            n = fs_read(s_rd, RA_BUF, want);
             if (n < (long)(off - s_ra_off + MEDIA_REC_BYTES))
                 return FS_ERR_IO;
             s_ra_len = (uint32_t)n;
