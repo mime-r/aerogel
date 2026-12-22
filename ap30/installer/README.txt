@@ -16,8 +16,9 @@ QUICK START (Windows 10/11)
       1. Install or update Aerogel
 3. Follow the on-screen steps:
    - recovery mode: USB plugged in, player ON, hold D-pad RIGHT + POWER;
-     when it switches off (about 5 s) release POWER only, and keep holding
-     RIGHT until the PC plays its "device connected" sound;
+     when it switches off (a few seconds; on a hung player keep holding,
+     the hardware reset comes at about 8 s) release POWER only, and keep
+     holding RIGHT until the PC plays its "device connected" sound;
    - first time only: install the WinUSB driver with Zadig
      (https://zadig.akeo.ie, Options > List All Devices, device 2207 262D).
 4. When it says "Written and verified": unplug, hold POWER 10-15 s,
@@ -35,9 +36,11 @@ QUICK START (macOS)
 2. One time: build the USB tool. With Homebrew (https://brew.sh) installed,
    open Terminal in this folder and run
       bash build-rkdeveloptool-mac.sh
-3. Double-click Install-Aerogel.command (first time: right-click > Open)
-   and choose 1. Install or update Aerogel. No driver is needed; keep
-   holding RIGHT until the installer says "Player found".
+3. Double-click Install-Aerogel.command and choose 1. Install or update
+   Aerogel. If macOS refuses to open it the first time: on macOS 15 and
+   later, System Settings > Privacy & Security > Open Anyway; on older
+   macOS, right-click > Open. No driver is needed; keep holding RIGHT
+   until the installer says "Player found".
 4. The SD card step works as on Windows (the card shows up in Finder).
 
 

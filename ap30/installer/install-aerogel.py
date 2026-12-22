@@ -7,7 +7,8 @@ and the same safety rules, in plain Python 3 (standard library only, the
 python3 that comes with the Xcode command line tools is enough).
 
 Installs, updates or removes Aerogel on a Hidizs AP30 over USB, using the
-player's Rockchip recovery ("maskrom") mode and the patched rkdeveloptool
+player's recovery mode (the USB mode of its boot loader, which the patched
+rkdeveloptool lists as "Maskrom") and that patched rkdeveloptool
 (rkdeveloptool/rkdeveloptool next to this script; build-rkdeveloptool-mac.sh
 builds it).
 
@@ -17,7 +18,7 @@ HIFIYF18.IMG (AP30 firmware v1.7.8) or HIFIYF23.IMG (v1.8.3) plus
 aerogel_ap30.bin. Use the file for the version the player runs.
 
 Safety rules this script follows:
-  * It only talks to a player in maskrom mode (USB ID 2207:262D).
+  * It only talks to a player in recovery mode (USB ID 2207:262D).
   * Before any write it reads the whole firmware area back and saves it in
     ./backups/ (about 28 MB).
   * It only writes when the player holds stock v1.7.8 / v1.8.3 (matching the
@@ -362,10 +363,11 @@ def usb_state():
 
 def show_maskrom_help():
     say()
-    say("Put the AP30 in recovery (maskrom) mode:")
+    say("Put the AP30 in recovery mode (its boot loader's USB mode):")
     say("  1. Connect the player to this computer with a data USB cable and switch it on.")
-    say("  2. Hold D-pad RIGHT and POWER together. After about 5 seconds the player")
-    say("     switches off (screen goes dark).")
+    say("  2. Hold D-pad RIGHT and POWER together. After a few seconds the player")
+    say("     switches off (screen goes dark). If it is hung or already dark, keep")
+    say("     holding: a hardware reset comes after about 8 seconds.")
     say("  3. Release POWER only. Keep holding RIGHT until this window says")
     say("     'Player found', then release RIGHT. (A Mac plays no connect sound.)")
     say("  The screen stays dark; that is normal. No driver is needed on a Mac.")
@@ -384,13 +386,13 @@ def wait_player():
             say("Waiting for the player... (Ctrl+C to cancel)")
             shown = True
         if time.time() > deadline:
-            fail("no player in maskrom mode after 5 minutes")
+            fail("no player in recovery mode after 5 minutes")
         time.sleep(2)
     td = rk("td", timeout=30)
     if "Test Device OK" not in td:
         fail("the player did not answer the test command: %s\n"
-             "Unplug it, hold POWER 15 s, and enter maskrom again." % td.strip())
-    good("Player found in maskrom mode.")
+             "Unplug it, hold POWER 15 s, and enter recovery mode again." % td.strip())
+    good("Player found in recovery mode.")
 
 
 def read_sectors(lba, count, name):
@@ -487,8 +489,17 @@ def do_install():
 def offer_sdcard():
     """The SD card files must match the firmware, so an install or update is
     only finished once they are on the card: this step is not optional."""
-    if ARGS.sd and do_sdcard():
-        return
+    if ARGS.sd:
+        # The firmware is already written: a card that is not ready yet must
+        # lead to the prompt below (a warning, not a "STOPPED" message).
+        if not os.path.isdir(ARGS.sd):
+            warn("%s is not ready yet: the firmware is written, the SD card step follows." % ARGS.sd)
+        else:
+            try:
+                if do_sdcard():
+                    return
+            except Stop:
+                warn("The firmware is written; the SD card step follows.")
     say()
     step("Last step: the SD card (required)")
     say("Aerogel keeps part of itself on the SD card (Library, playlists, quick")
@@ -497,7 +508,18 @@ def offer_sdcard():
     say("  2. Plug it in and choose 'USB storage' on the player")
     say("     (or put its microSD card in a card reader).")
     while True:
-        ask("Press Enter when the card shows up in Finder: ")
+        try:
+            input("Press Enter when the card shows up in Finder: ")
+        except EOFError:
+            # No terminal to answer from (stdin closed or redirected): asking
+            # again would loop for ever, so say how to finish by hand.
+            print()
+            warn("No answer possible here (no terminal), so the SD card step is not done.")
+            say("Finish it later: run")
+            say("  python3 install-aerogel.py sdcard --sd /Volumes/<card>")
+            say("or copy the folder sd/.rechord from the release to the root of the card")
+            say("(it is hidden in Finder; Cmd+Shift+. shows it).")
+            return
         ok = False
         try:
             ok = do_sdcard()

@@ -74,7 +74,7 @@ then waits for the player.
 The installer tells you this too:
 
 1. Connect the AP30 to the PC and switch it on.
-2. Hold **D-pad Right + Power** together. After about 5 seconds the player
+2. Hold **D-pad Right + Power** together. After a few seconds the player
    switches off and the screen goes dark. If the player is hung or already
    dark, keep holding: a hardware reset comes after about 8 seconds.
 3. Let go of **Power only**. Keep holding **Right** until the PC plays its
@@ -82,7 +82,7 @@ The installer tells you this too:
 
 The screen stays black. That is normal. Windows now sees a USB device with
 ID `2207:262D`: the USB (Rockusb) mode of the player's boot loader. The
-installer and rkdeveloptool call it "maskrom". If no sound plays (for example, the PC
+patched rkdeveloptool lists it as "Maskrom". If no sound plays (for example, the PC
 is muted), the installer still notices the device by itself. The boot loader
 sits in a reserved area at the start of the internal flash that firmware
 updates and this installer never write, and it checks the keys before it
@@ -162,9 +162,11 @@ image and SD card step), as a Terminal script: `Install-Aerogel.command` and
    It installs libusb and the build tools with Homebrew, downloads
    rkdeveloptool, applies the patch and puts the program in
    `rkdeveloptool/rkdeveloptool` next to the installer.
-2. **Start the installer:** double-click `Install-Aerogel.command` (the first
-   time: right-click → Open), or run `python3 install-aerogel.py` in
-   Terminal. Choose **1. Install or update Aerogel**.
+2. **Start the installer:** double-click `Install-Aerogel.command`, or run
+   `python3 install-aerogel.py` in Terminal. Choose **1. Install or update
+   Aerogel**. If macOS refuses to open the script the first time: on macOS 15
+   (Sequoia) and later, open **System Settings → Privacy & Security** and click
+   **Open Anyway**; on older macOS, right-click it and choose **Open**.
 3. Follow steps 3, 5, 6 and 7 above. A Mac needs no driver (step 4) and plays
    no sound when the player enters recovery mode: keep holding RIGHT until the
    installer says *Player found*.
