@@ -13,10 +13,31 @@
 #include "os.h"
 #include "ogg_slim.h"
 
+#include <errno.h>
 #include <string.h>
 #ifdef OVL_HOST
 #include <stdio.h>
 #endif
+
+/* ---- out of heap ------------------------------------------------------------
+ * Tremor checks none of its allocations: a NULL from the heap was written
+ * through (on Core B address 0 is HIGHRAM0's alias: its own vector table and
+ * code). Every allocation Tremor makes (os_types.h, the alloca arena below)
+ * leaves the running vorbisfile call instead (guarded(): OV_EFAULT), and the
+ * codec drops Tremor's half-built state with the heap. */
+static void *s_oom[5];                  /* __builtin_setjmp buffer */
+static int s_oom_armed;
+
+static void *oom_check(void *p)
+{
+    if (p == 0 && s_oom_armed)
+        __builtin_longjmp(s_oom, 1);
+    return p;
+}
+
+void *tremor_malloc(size_t n) { return oom_check(ovl_malloc(n)); }
+void *tremor_calloc(size_t n, size_t m) { return oom_check(ovl_calloc(n, m)); }
+void *tremor_realloc(void *p, size_t n) { return oom_check(ovl_realloc(p, n ? n : 1)); }
 
 /* ---- alloca arena --------------------------------------------------------- */
 
@@ -48,9 +69,9 @@ void *tremor_alloca(size_t n)
     if (c == 0 || c->used + n > c->size) {
         uint32_t sz = n > ACHUNK_MIN ? (uint32_t)n : ACHUNK_MIN;
 
-        c = (achunk_t *)ovl_malloc(sizeof(achunk_t) + sz);
+        c = (achunk_t *)oom_check(ovl_malloc(sizeof(achunk_t) + sz));
         if (c == 0)
-            return 0;               /* Tremor checks none: fails loudly */
+            return 0;
         c->next = s_arena;
         c->size = sz;
         c->used = 0;
@@ -105,7 +126,17 @@ static void arena_release(int all)
 
 static size_t cb_read(void *p, size_t size, size_t nmemb, void *ds)
 {
-    long n = slim_read((slim_t *)ds, p, (long)(size * nmemb));
+    long n;
+
+    /* Tremor does not check its allocations: when the heap ran out under
+     * the page buffer, p is NULL, which on Core B is HIGHRAM0's alias (its
+     * own vector table and code). Report a read error instead (errno is
+     * what _get_data() checks); the open then fails cleanly. */
+    if (p == 0) {
+        errno = EIO;
+        return 0;
+    }
+    n = slim_read((slim_t *)ds, p, (long)(size * nmemb));
 
     return n > 0 ? (size_t)n / size : 0;
 }
@@ -138,7 +169,6 @@ static long cb_tell(void *ds)
 /* ---- codec_t -------------------------------------------------------------- */
 
 #define TMP_FRAMES 1024
-#define HEADROOM_BYTES (24u * 1024u)
 
 typedef struct
 {
@@ -152,6 +182,32 @@ typedef struct
 
 static st_t S;
 static int16_t s_tmp[TMP_FRAMES * 2];
+
+/* The vorbisfile calls, run by guarded(). */
+static const ov_callbacks s_cb = { cb_read, cb_seek, cb_close, cb_tell };
+static int s_want, s_bs;
+static ogg_int64_t s_to;
+
+static long do_open(void) { return ov_open_callbacks(&S.slim, &S.vf, 0, 0, s_cb); }
+static long do_read(void) { return ov_read(&S.vf, s_tmp, s_want, &s_bs); }
+static long do_seek(void) { return ov_pcm_seek(&S.vf, s_to); }
+
+/* fn() with the out-of-heap exit armed; OV_EFAULT if the heap ran out in it
+ * (then nothing of Tremor's state may be used again: S.open = 0). */
+static long guarded(long (*fn)(void))
+{
+    long r;
+
+    if (__builtin_setjmp(s_oom)) {
+        s_oom_armed = 0;
+        S.open = 0;
+        return OV_EFAULT;
+    }
+    s_oom_armed = 1;
+    r = fn();
+    s_oom_armed = 0;
+    return r;
+}
 
 static void vb_close(void *st)
 {
@@ -170,7 +226,6 @@ static void vb_close(void *st)
 
 static int vb_open(void *st, const char *path)
 {
-    static const ov_callbacks cb = { cb_read, cb_seek, cb_close, cb_tell };
     vorbis_info *vi;
     int rc;
 
@@ -194,7 +249,7 @@ static int vb_open(void *st, const char *path)
             fprintf(stderr, "vorbis: comment header of %ld bytes dropped\n", cut);
 #endif
     }
-    rc = ov_open_callbacks(&S.slim, &S.vf, 0, 0, cb);
+    rc = (int)guarded(do_open);
     arena_release(1);               /* header-time chunks: all of them */
 #ifdef OVL_HOST
     fprintf(stderr, "vorbis alloca peak at open %u\n", (unsigned)s_call_peak);
@@ -210,10 +265,15 @@ static int vb_open(void *st, const char *path)
         vb_close(0);
         return CODEC_ERR_UNSUPPORTED;
     }
-    /* The first ov_read sets up synthesis (~20 KiB more); refuse here,
-     * cleanly, a stream whose codebooks leave too little (q9-q10 at 44.1k
-     * can), rather than run out mid-decode. */
-    if (ovl_heap_free_bytes() < HEADROOM_BYTES) {
+    /* The first ov_read sets up synthesis: per channel 3 x the long block
+     * size (work + mdct buffers), plus the decode-time alloca arena and
+     * small state, measured at 5.3 KiB with up to 1.1 KiB of variation
+     * (17,632 B for stereo with 2048-sample blocks). Refuse here, cleanly, a
+     * stream whose codebooks leave too little (libvorbis q9-q10 at 44.1 /
+     * 48 kHz stereo), rather than run out mid-decode. */
+    if (ovl_heap_free_bytes() <
+        (3u * (unsigned)vi->channels + 1u) *
+        (unsigned)vorbis_info_blocksize(vi, 1) + 6144u) {
         vb_close(0);
         return CODEC_ERR_UNSUPPORTED;
     }
@@ -229,12 +289,13 @@ static int vb_decode(void *st, int32_t *pcm, int max_frames)
 
     (void)st;
     while (done < max_frames && !S.eof) {
-        int want = max_frames - done, bs = 0, i, c;
+        int want = max_frames - done, i, c;
         long got;
 
         if (want > TMP_FRAMES)
             want = TMP_FRAMES;
-        got = ov_read(&S.vf, s_tmp, want * S.channels * 2, &bs);
+        s_want = want * S.channels * 2;
+        got = S.open ? guarded(do_read) : OV_EFAULT;
         arena_release(0);
         if (got == OV_HOLE)
             continue;                       /* gap in the data: carry on */
@@ -263,7 +324,8 @@ static int vb_seek(void *st, long ms)
     to = (ogg_int64_t)ms * S.rate / 1000;
     if (S.total > 0 && to > S.total)
         to = S.total;
-    rc = ov_pcm_seek(&S.vf, to);
+    s_to = to;
+    rc = S.open ? (int)guarded(do_seek) : OV_EFAULT;
     arena_release(0);
     if (rc != 0)
         return CODEC_ERR_IO;
