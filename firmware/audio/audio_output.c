@@ -75,6 +75,9 @@ static int s_fade_ms;
  * configure()'s unmute ramp instead. */
 static int s_dac_ready;
 
+/* PDN_DONE tries of the last rate set, for the LOG (audio_output.h). */
+int g_ao_pdn_tries;
+
 /* Last configured format — the stock FUN_03056550 early-exit: a re-open
  * at the SAME format keeps the DAC/I2S state instead of re-running the
  * bring-up (no I2S reset, no ~200 ms of init delays, no click). */
@@ -205,9 +208,11 @@ static int ao_configure_rate(uint32_t rate_hz)
     ap30_gpio_out(2, 14, 1);
     ap30_gpio_out(2, 14, 1);
     ap30_gpio_out(2, 2, 1);                 /* CS43198 out of reset        */
-    dac_delay_ms(2);
-    dac_delay_ms(1);
-    dac_delay_ms(8);
+    if (!s_dac_ready) {                     /* a rate change: already up   */
+        dac_delay_ms(2);
+        dac_delay_ms(1);
+        dac_delay_ms(8);
+    }
 
     s_step = DAC_STEP_GATES;
     cru_gate(G_CLK_ACODEC, 1);
@@ -226,6 +231,31 @@ static int ao_configure_rate(uint32_t rate_hz)
     I2C_CON = 0;
     if (i2c0_scan() < 0)
         return DAC_ERR_NOCHIP;
+
+    /* A new rate while the DAC is up (the previous configure() powered the
+     * amplifier and the serial port): DS1156 4.1.7 / 5.5.1 want PDN_HP
+     * first, PDN_DONE, then PDN_ASP, before the port's clocks or its rate
+     * change (else "the CS43198 enters an unresponsive state"). The 0xF6
+     * below used to drop both at once, after SCLK/LRCK had moved. */
+    i = 0;
+    if (s_dac_ready) {
+        uint8_t st = 0;
+
+        /* The stop turned TX off. PDN_DONE follows the end of the stop's
+         * mute ramp, which the DAC steps by the serial clocks: without them
+         * it never came, and the device LOG shows the whole 100-try wait at
+         * every rate change. Run TX at the old rate for the wait (an empty
+         * FIFO, the volume muted; i2s1_setup() below resets the block). */
+        I2S_XFER = 1;
+        dac_map_write(0x00020000, 0xB6);    /* PDN_HP; ASP, XTAL still up  */
+        for (; i < 100 && !(st & 0x01u); i++) {
+            dac_delay_ms(1);
+            dac_map_read(0, 0x0F0000, &st); /* PDN_DONE_INT (set if masked) */
+        }
+        dac_map_write(0x00020000, 0xF6);    /* then PDN_ASP                */
+        I2S_XFER = 0;
+    }
+    g_ao_pdn_tries = i;
 
     s_step = DAC_STEP_RATE;
     for (i = 0; i < 13; i++) {
@@ -275,10 +305,17 @@ static int ao_configure_rate(uint32_t rate_hz)
     dac_volume_set(0xFF);                   /* MUTED (stock: 0 dB)         */
     dac_map_write(0x00090003, 0xEC);
     dac_map_write(0x00090004, 0x00);
+    /* ASP_SPRATE while the port is down: DS1156 4.8.1 wants it set before
+     * the port is enabled (it was written after the power-up below). */
+    dac_map_write(0x0001000B, rt->dac);
 
     s_step = DAC_STEP_DAC_REGS3;
     dac_map_write(0x000B0000, 0x1E);
-    dac_delay_ms(80);
+    /* The Class H supply settles after power-up; at a rate change the
+     * setting is the one written at power-up, so there is nothing to wait
+     * for (the DS asks for 12 ms after PDN_HP is cleared, kept below). */
+    if (!s_dac_ready)
+        dac_delay_ms(80);
     dac_map_write(0x00080000, ao_hp_ctl1());   /* gain: written while PDN_HP */
     dac_map_write(0x000D0000, 0x04);
     dac_map_write(0x000D0001, 0x00);
@@ -298,7 +335,6 @@ static int ao_configure_rate(uint32_t rate_hz)
     dac_map_write(0x00010010, 0x00);
 
     s_step = DAC_STEP_VOLUME;
-    dac_map_write(0x0001000B, rt->dac);
     dac_delay_ms(10);
 
     s_step = DAC_STEP_UNMUTE;
@@ -636,6 +672,53 @@ void audio_output_fade_in(void)
     else
         dac_volume_set(target);
     s_volume_atten = target;
+}
+
+/* Fade-in that does not block: the start returns at once and the main loop
+ * moves the level toward the user's, paced by the clock (the DAC's PCM_SZC
+ * soft ramp smooths each write). Any other volume write (wheel, pause, stop)
+ * ends it: the poll sees a level it did not write. */
+static uint8_t s_fadein_on, s_fadein_last;
+static unsigned long s_fadein_t0;
+
+void audio_output_fade_in_begin(unsigned long now_ms)
+{
+    if (!s_dac_ready)
+        return;
+    if (s_fade_ms <= 0) {
+        audio_output_unmute();
+        return;
+    }
+    s_fadein_t0 = now_ms;
+    s_fadein_last = s_volume_atten;
+    s_fadein_on = 1;
+}
+
+int audio_output_fade_in_poll(unsigned long now_ms)
+{
+    unsigned long el;
+    int to, v;
+
+    if (!s_fadein_on)
+        return 0;
+    if (!s_dac_ready || s_volume_atten != s_fadein_last) {
+        s_fadein_on = 0;
+        return 0;
+    }
+    to = ao_user_atten();
+    el = now_ms - s_fadein_t0;
+    v = (el >= (unsigned long)s_fade_ms) ? to :
+        0xFF - (int)((unsigned long)(0xFF - to) * el / (unsigned long)s_fade_ms);
+    if (v < to)
+        v = to;
+    if (v != s_volume_atten) {
+        dac_volume_set((uint8_t)v);
+        s_volume_atten = (uint8_t)v;
+        s_fadein_last = (uint8_t)v;
+    }
+    if (v == to)
+        s_fadein_on = 0;
+    return s_fadein_on;
 }
 
 /* Unmute without the user fade (track changes): write the target level

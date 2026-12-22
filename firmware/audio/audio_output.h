@@ -74,6 +74,11 @@ int  audio_output_is_ready(void);
  * ramp. No-op when the DAC is not up. */
 void audio_output_fade_out(void);
 void audio_output_fade_in(void);
+
+/* PDN_DONE wait of the last configure that set a rate, in tries of ~1 ms:
+ * 0 = none (the DAC was powered down), 100 = the cap (PDN_DONE did not
+ * come). A configure at the same rate keeps it. For the LOG. */
+extern int g_ao_pdn_tries;
 /* Unmute to the user level without the play/pause fade. A track change must
  * not attenuate the new song's opening (the fade would eat the first
  * `fade_ms` of it); the DAC's PCM_SZC soft ramp smooths the step. No-op when
@@ -81,6 +86,11 @@ void audio_output_fade_in(void);
 void audio_output_unmute(void);
 /* Stop/track-change mute with the stock fixed ramp (not the user fade). */
 void audio_output_quick_mute(void);
+/* The play fade-in without blocking: begin() starts it (or unmutes when the
+ * fade is off), poll() from the main loop moves the level; 1 while fading.
+ * Any other volume write ends it. */
+void audio_output_fade_in_begin(unsigned long now_ms);
+int audio_output_fade_in_poll(unsigned long now_ms);
 
 /* BRNOMT-67: play/pause fade duration in milliseconds (0 = immediate).
  * The app seeds it from the `fade` setting at boot and on every change;
