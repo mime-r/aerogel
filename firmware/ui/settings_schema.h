@@ -72,6 +72,7 @@ typedef struct rechord_settings {
     int  scrobble;                    /* key "scrobble"   (0=off, 1=on)     */
     int  clock_bar;                   /* key "clock"      (1=on, 0=off)     */
     int  lr_page;                     /* key "lr" (0=open, 1=page up/down)  */
+    int  home_list;                   /* key "home" (1=list, 0=grid)        */
 } rechord_settings_t;
 
 typedef enum setting_kind {

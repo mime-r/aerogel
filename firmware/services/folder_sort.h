@@ -67,6 +67,12 @@ void *fsort_work(uint32_t *bytes);
  * order. Set from the settings at boot and on a change. */
 extern uint8_t fsort_off;
 
+/* 1 while audio plays: SORT.IDX is not created now. Filling its 295 KB blocks
+ * the UI for over a second and underruns the audio (AP30 log: 'home' ->
+ * 'browser' 1686 ms, und+1). Folders are still sorted; the order is stored
+ * the next time one is opened without audio. */
+extern uint8_t fsort_hold;
+
 /* ---- the sort itself (folder_sort.c; on AP30 it runs from sort.ovl) ---- */
 
 /* fsort_list's sorted path, with the caller's working memory (fsort_work).

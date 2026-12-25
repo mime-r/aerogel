@@ -29,7 +29,7 @@ $CC $CFLAGS -I.. -I../.. -I../../services -I../../player -o .work/ui_tests \
     test_theme_option_cycle.c \
     test_player_resume.c \
     test_player_keys.c \
-    ../ui.c ../screens/*.c ../settings_schema.c \
+    ../ui.c ../screens/*.c ../settings_schema.c ../../services/settings.c \
     ../../services/media_query.c ../../services/scratch.c \
     ../../services/bt_proto.c \
     ../../services/audio_scope.c \
@@ -37,6 +37,7 @@ $CC $CFLAGS -I.. -I../.. -I../../services -I../../player -o .work/ui_tests \
     ../../theme/theme_file.c ../../theme/theme_runtime.c \
     ../../theme/theme_assets.c ../../theme/theme_skin.c \
     ../../audio/dac_filter.c \
+    ../../drivers/font.c ../../drivers/font8x8.c \
     mock_display.c mock_services.c mock_eq.c -lm
 
 .work/ui_tests
@@ -49,5 +50,9 @@ $CC $CFLAGS -I.. -I../.. -I../../services -o .work/settings_view_tests \
     ../../services/settings.c ../../audio/dac_filter.c
 
 .work/settings_view_tests
+
+# AP30 home icon set (header-only format check)
+$CC $CFLAGS -I.. -o .work/home_icons_tests test_home_icons.c
+.work/home_icons_tests
 
 echo "ALL UI TESTS PASSED"

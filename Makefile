@@ -266,9 +266,13 @@ $(CFW_BUILD_DIR)/objs/%.o: %.c
 	@$(MKDIR_P) $(dir $@)
 	$(CC) $(AP_CFLAGS) -c $< -o $@
 
+# AP_BCORE_SD=1: the decoder image is still built (build.sh copies it to the
+# card files) but not linked into the AP image.
+BB_CORE_LINK := $(if $(filter 1,$(AP_BCORE_SD)),,$(BB_CORE_BLOB))
+
 $(CFW_ELF): $(CFW_OBJS) $(AP_LDSCRIPT) $(BB_CORE_BLOB) $(AP_OVERLAY_LINK)
 	@$(MKDIR_P) $(dir $@)
-	$(CC) $(AP_LDFLAGS) $(CFW_OBJS) $(BB_CORE_BLOB) $(AP_OVERLAY_LINK) $(AP_LDLIBS) -o $@
+	$(CC) $(AP_LDFLAGS) $(CFW_OBJS) $(BB_CORE_LINK) $(AP_OVERLAY_LINK) $(AP_LDLIBS) -o $@
 
 # Product image: fw1 -> 5MB AP5M, no stock/ref reads. This is the default
 # `make` target and the only image to flash.
@@ -330,7 +334,7 @@ COMMON_FLAGS := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft -Os -Wall \
 # buffer scale with this constant: ~2.5 KB saved vs 48).
 # AP30: 16 lines of 128 (the app flushes eagerly at 12) -- the 8.7 KB saved
 # moved the aerogel.apx window down to make room for the Bluetooth stack.
-AP_CFLAGS    := $(COMMON_FLAGS) $(BOARD_CFLAGS) -DRECHORD_AP_BUILD -DAP_DEBUG_TOOLS=$(AP_DEBUG_TOOLS) $(if $(filter 1,$(AP_CRASH_TEST)),-DAP_CRASH_TEST=1) -DAP_MEM_PROBE=$(AP_MEM_PROBE) -DAP_MEM_OVERLAY=$(AP_MEM_OVERLAY) -DAP_CDC_OVERLAY=$(AP_CDC_OVERLAY) $(if $(filter 0,$(AP_LOCAL_DECODE)),-DRECHORD_AP_METADATA_ONLY=1) $(if $(filter ap30,$(BOARD)),-DLOG_BUFFER_LINES=16 -DLOG_LINE_MAX=128,-DLOG_BUFFER_LINES=40) -Ifirmware $(addprefix -I,$(AP_INCLUDE_DIRS))
+AP_CFLAGS    := $(COMMON_FLAGS) $(BOARD_CFLAGS) -DRECHORD_AP_BUILD -DAP_DEBUG_TOOLS=$(AP_DEBUG_TOOLS) $(if $(filter 1,$(AP_CRASH_TEST)),-DAP_CRASH_TEST=1) -DAP_MEM_PROBE=$(AP_MEM_PROBE) -DAP_ISD_PROBE=$(AP_ISD_PROBE) -DAP_MEM_OVERLAY=$(AP_MEM_OVERLAY) -DAP_BCORE_SD=$(AP_BCORE_SD) -DAP_CDC_OVERLAY=$(AP_CDC_OVERLAY) $(if $(filter 0,$(AP_LOCAL_DECODE)),-DRECHORD_AP_METADATA_ONLY=1) $(if $(filter ap30,$(BOARD)),-DLOG_BUFFER_LINES=16 -DLOG_LINE_MAX=128,-DLOG_BUFFER_LINES=40) -Ifirmware $(addprefix -I,$(AP_INCLUDE_DIRS))
 
 .PHONY: cfw-ap standalone-ap5m cdc-image verify-standalone clean-clone-check \
         test-dsp toolchain manifests compile-check clean

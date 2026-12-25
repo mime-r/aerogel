@@ -38,18 +38,81 @@
 #define R_HIGHRAM0_SRST     34
 #define R_CAL_CORE_SRST     50
 
+#if AP_BCORE_SD
+#include <string.h>
+#include "player/ovl_abi.h"          /* ovl_crc32() */
+#include "services/fs.h"
+#include "services/log.h"
+
+#define BCORE_PATH "/Internal/.rechord/bbcore.bin"
+
+/* Length and CRC of this build's bbcore.bin: ap30/tools/build.sh patches
+ * both into aerogel_ap30.bin after the link, so only the matching file runs. */
+__attribute__((used)) const volatile uint32_t bcore_expect_len = 0u;
+__attribute__((used)) const volatile uint32_t bcore_expect_crc = 0u;
+
+/* Read the decoder image into HIGHRAM0 (the core is held in reset). First
+ * straight into the core's RAM; if that does not verify, again through a
+ * sector buffer. 0 = loaded and verified. */
+static int bcore_load(uint32_t len)
+{
+    uint8_t *dst = (uint8_t *)HIGHRAM0_BASE;
+    int pass;
+
+    for (pass = 0; pass < 2; pass++) {
+        fs_file_t *f = fs_open_read(BCORE_PATH);
+        uint32_t got = 0;
+
+        if (f == 0) {
+            log_printf("bcore: missing %s", BCORE_PATH);
+            return -1;
+        }
+        if (pass == 0) {
+            long n = fs_read(f, dst, len);
+
+            got = n > 0 ? (uint32_t)n : 0u;
+        } else {
+            uint8_t buf[512];
+
+            while (got < len) {
+                uint32_t k = len - got < sizeof buf ? len - got
+                                                    : (uint32_t)sizeof buf;
+
+                if (fs_read(f, buf, k) != (long)k)
+                    break;
+                memcpy(dst + got, buf, k);
+                got += k;
+            }
+        }
+        fs_close(f);
+        if (got == len && ovl_crc32(dst, len) == bcore_expect_crc) {
+            log_printf("bcore: loaded %lu bytes (%s)", (unsigned long)len,
+                       pass == 0 ? "direct" : "buffered");
+            return 0;
+        }
+        log_printf("bcore: pass %d bad (%lu of %lu bytes)", pass,
+                   (unsigned long)got, (unsigned long)len);
+    }
+    return -1;
+}
+#else
 extern const unsigned char _binary_bb_core_bin_start[];
 extern const unsigned char _binary_bb_core_bin_end[];
+#endif
 
 static uint32_t s_magic;
 static int s_running;
 
 int ap_core_b_start(void)
 {
+#if AP_BCORE_SD
+    unsigned len = (unsigned)bcore_expect_len;
+#else
     const unsigned char *src = _binary_bb_core_bin_start;
     unsigned len = (unsigned)(_binary_bb_core_bin_end -
                               _binary_bb_core_bin_start);
     volatile uint32_t *dst = (volatile uint32_t *)HIGHRAM0_BASE;
+#endif
     unsigned i;
     int tries;
 
@@ -76,8 +139,15 @@ int ap_core_b_start(void)
 
     /* 2. Assert the core reset, copy the image, then release it. */
     cru_rst(R_CAL_CORE_SRST, 1);
+#if AP_BCORE_SD
+    if (bcore_load(len) != 0) {
+        ap_core_b_stop();                 /* stays in reset, clock gated */
+        return -1;
+    }
+#else
     for (i = 0; i < len / 4u; i++)
         dst[i] = ((const uint32_t *)src)[i];
+#endif
     __asm__ volatile("dsb" ::: "memory");
     dac_delay_ms(5);
 

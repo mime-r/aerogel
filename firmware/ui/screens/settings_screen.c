@@ -89,6 +89,13 @@ static const char *value_text_eq(void) { return eq_profile_name(); }
 
 static void on_select_eq(void)
 {
+#ifdef BOARD_AP30
+    if (!apx_ok()) {              /* the screen lives in aerogel.apx */
+        apx_missing();
+        ui_invalidate_all();
+        return;
+    }
+#endif
     ui_push_screen(&eq_screen);
 }
 
@@ -149,7 +156,7 @@ void x_bm_toggle(void);
 
 static const char *value_text_bm(void)
 {
-    return apx_ok() ? x_bm_value() : "Needs SD files";
+    return apx_ok() ? x_bm_value() : "Needs Aerogel files";
 }
 
 static void on_select_bm(void)
@@ -268,7 +275,11 @@ void settings_screen_set_theme_applied(void (*cb)(void))
  * the home screen that the new package declares. */
 static void on_select_theme(void)
 {
-    static theme_pkg_info_t themes[THEME_PKG_MAX];
+    static theme_pkg_info_t themes[THEME_PKG_MAX]
+#if defined(BOARD_AP30) && defined(RECHORD_AP_METADATA_ONLY)
+    __attribute__((section(".ram_hi")))   /* written before it is read */
+#endif
+        ;
     const char *active = theme_pkg_active_id();
     int n, i, cur = -1;
 
@@ -350,11 +361,12 @@ static const setting_group_item_t s_playback_items[] = {
     { 0, 0, GROUP_KEY },
 };
 
-/* No Theme row: the AP30 has one look (ap_ui.c boots the built-in theme).
- * Hidden files is under System (ap_ui.c). */
+/* Theme picks a color package from /.rechord/themes (colors only: the AP30
+ * has no skin interpreter). Hidden files is under System (ap_ui.c). */
 static const setting_group_item_t s_interface_items[] = {
     { "Brightness", "brightness", GROUP_KEY },
     { "Screen off (s)", "screen_off", GROUP_KEY },
+    { "Theme", 0, GROUP_THEME },
     { 0, 0, GROUP_KEY },
 };
 #else
@@ -592,6 +604,12 @@ void settings_screen_set_clock_bar(int on)
 void settings_screen_set_lr_page(int on)
 {
     s_settings.lr_page = on != 0;
+    settings_screen_store();
+}
+
+void settings_screen_set_home_list(int on)
+{
+    s_settings.home_list = on != 0;
     settings_screen_store();
 }
 #endif
@@ -1415,6 +1433,10 @@ int theme_options_open(void)
 {
     if (theme_layout()->opt_count <= 0)
         return 0;
+#ifdef BOARD_AP30
+    if (!apx_ok())                /* the screen's code lives in aerogel.apx */
+        return 0;
+#endif
     ui_push_screen(&theme_options_screen);
     return 1;
 }

@@ -26,13 +26,12 @@ static uint16_t display_fb[DISPLAY_H][DISPLAY_W] __attribute__((aligned(4)));
 
 #ifdef BOARD_AP30
 /* The AP30 glass has rounded corners. Pixels of the viewport outside a
- * circle of AP30_CORNER_R (panel coordinates, a little larger than the
- * glass's own radius) are sent black, so filled bars get rounded ends that
- * follow the glass instead of being cut by it. s_corner[y] = columns masked
- * at each end of viewport row y (top rows; the bottom mirrors them). */
-#define AP30_CORNER_R    60
-#define AP30_CORNER_ROWS (AP30_CORNER_R - AP30_SAFE_Y)
-static uint8_t s_corner[AP30_CORNER_ROWS];
+ * circle of AP30_CORNER_R (panel coordinates, just over the glass's own
+ * radius) are sent black, so filled bars get rounded ends that
+ * follow the glass instead of being cut by it. s_corner[d] = columns masked
+ * at each end of the row d panel rows from the top or bottom edge. */
+#define AP30_CORNER_R    56
+static uint8_t s_corner[AP30_CORNER_R];
 
 static int isqrt(int v)
 {
@@ -47,8 +46,8 @@ static void corner_init(void)
 {
     int y;
 
-    for (y = 0; y < AP30_CORNER_ROWS; y++) {
-        int dy = AP30_CORNER_R - (y + AP30_SAFE_Y);
+    for (y = 0; y < AP30_CORNER_R; y++) {
+        int dy = AP30_CORNER_R - y;
         int px = AP30_CORNER_R -
                  isqrt(AP30_CORNER_R * AP30_CORNER_R - dy * dy);
         int c = px - AP30_SAFE_X;
@@ -59,11 +58,10 @@ static void corner_init(void)
 
 static int corner_inset(int y)
 {
-    if (y < AP30_CORNER_ROWS)
-        return s_corner[y];
-    if (y >= DISPLAY_H - AP30_CORNER_ROWS)
-        return s_corner[DISPLAY_H - 1 - y];
-    return 0;
+    int top = y + AP30_SAFE_Y, bottom = AP30_PANEL_H - 1 - top;
+    int d = top < bottom ? top : bottom;
+
+    return d < AP30_CORNER_R ? s_corner[d] : 0;
 }
 #endif
 
@@ -87,31 +85,59 @@ static void send_u16(uint16_t v)
  * Public API
  * ------------------------------------------------------------------------ */
 
+#ifdef BOARD_AP30
+/* The strip of glass around the viewport and the masked corners take the
+ * colour of the last display_clear(), so they read as background instead of
+ * a black frame. Repainted only when that colour changes. */
+static uint16_t s_border;
+
+static void panel_rect(int x0, int y0, int x1, int y1, uint16_t c)
+{
+    int n = (x1 - x0 + 1) * (y1 - y0 + 1);
+
+    panel_io_send_cmd(DCS_CASET);
+    send_u16((uint16_t)(AP30_PANEL_X0 + x0));
+    send_u16((uint16_t)(AP30_PANEL_X0 + x1));
+    panel_io_send_cmd(DCS_RASET);
+    send_u16((uint16_t)y0);
+    send_u16((uint16_t)y1);
+    panel_io_send_cmd(DCS_RAMWR);
+    while (n-- > 0)
+        panel_io_send_pixel(c);
+}
+
+static void border_fill(uint16_t c)
+{
+    int w = AP30_PANEL_W - 1, h = AP30_PANEL_H - 1;
+
+    panel_rect(0, 0, w, AP30_SAFE_Y - 1, c);
+    panel_rect(0, AP30_PANEL_H - AP30_SAFE_BOTTOM, w, h, c);
+    panel_rect(0, AP30_SAFE_Y, AP30_SAFE_X - 1, h - AP30_SAFE_BOTTOM, c);
+    panel_rect(AP30_PANEL_W - AP30_SAFE_X, AP30_SAFE_Y, w, h - AP30_SAFE_BOTTOM, c);
+}
+#endif
+
 void display_init(void)
 {
+#ifndef BOARD_AP30
     backlight_on();
+#endif
     panel_io_init();
     panel_init_sequence();
 #ifdef BOARD_AP30
     corner_init();
-    {   /* Whole visible glass black, including the corner-safe border that
-         * the framebuffer never covers. */
-        int n;
-
-        panel_io_send_cmd(DCS_CASET);
-        send_u16(AP30_PANEL_X0);
-        send_u16(AP30_PANEL_X0 + AP30_PANEL_W - 1);
-        panel_io_send_cmd(DCS_RASET);
-        send_u16(0);
-        send_u16(AP30_PANEL_H - 1);
-        panel_io_send_cmd(DCS_RAMWR);
-        for (n = 0; n < AP30_PANEL_W * AP30_PANEL_H; n++)
-            panel_io_send_pixel(0x0000);
-    }
+    /* Whole visible glass black, including the border the framebuffer
+     * never covers. */
+    panel_rect(0, 0, AP30_PANEL_W - 1, AP30_PANEL_H - 1, 0x0000);
 #endif
     /* Observed draw_init contract: panel_init + clear screen + flush. */
     display_clear(0x0000);
     display_flush_rows(0, DISPLAY_H - 1);
+#ifdef BOARD_AP30
+    /* Light only after the first black frame: lit earlier, the panel showed
+     * its uninitialised memory for a refresh or two (noise at power-on). */
+    backlight_on();
+#endif
 }
 
 void display_set_brightness(int level)
@@ -161,6 +187,27 @@ void display_draw_text(int x, int y, const char *s, uint16_t fg, uint16_t bg)
 {
     font_surface_t dst;
 
+#ifdef BOARD_AP30
+    /* Rounded glass: text that would start or end under a corner is slid
+     * sideways to clear it, on every screen. */
+    if (s != 0 && y >= 0 && y < DISPLAY_H) {
+        extern unsigned char g_font12;
+        int yb = y + (g_font12 ? 12 : 8) - 1;
+        int c = corner_inset(y), cb, w;
+
+        cb = corner_inset(yb < DISPLAY_H ? yb : DISPLAY_H - 1);
+        if (cb > c)
+            c = cb;
+        if (c > 0) {
+            c += 2;
+            w = font_cells(s) * (g_font12 ? 6 : 8);
+            if (x < c)
+                x = c;
+            else if (x + w > DISPLAY_W - c && DISPLAY_W - c - w >= c)
+                x = DISPLAY_W - c - w;
+        }
+    }
+#endif
     dst.fb = &display_fb[0][0];
     dst.w = DISPLAY_W;
     dst.h = DISPLAY_H;
@@ -219,10 +266,10 @@ void display_flush_rect(int x0, int y0, int x1, int y1)
 #ifdef BOARD_AP30
         int c = corner_inset(y);
 
-        if (c > 0) {   /* rounded glass: black outside the arc */
+        if (c > 0) {   /* rounded glass: border colour outside the arc */
             for (x = x0; x <= x1; x++)
                 panel_io_send_pixel((x < c || x >= DISPLAY_W - c)
-                                        ? 0x0000u : row[x]);
+                                        ? s_border : row[x]);
             continue;
         }
 #endif
@@ -257,6 +304,12 @@ void display_flush_rows(int y0, int y1)
 
 void display_clear(uint16_t rgb565)
 {
+#ifdef BOARD_AP30
+    if (rgb565 != s_border) {
+        s_border = rgb565;
+        border_fill(rgb565);
+    }
+#endif
     display_fill_rect(0, 0, DISPLAY_W - 1, DISPLAY_H - 1, rgb565);
 }
 

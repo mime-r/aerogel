@@ -60,6 +60,7 @@ void settings_defaults(settings_t *s)
     memcpy(s->battery, "both", 5);      /* title row battery: both/icon/pct */
     memcpy(s->scrobble, "off", 4);      /* /.scrobbler.log: off/on */
     memcpy(s->clock, "on", 3);          /* time in the title row once set: on/off */
+    memcpy(s->home, "list", 5);         /* AP30 home: list / grid (grid needs a theme with icons) */
     memcpy(s->lr, "open", 5);           /* D-pad Right in lists: open / page */
 }
 
@@ -170,6 +171,7 @@ static const cfg_key_t k_keys[] = {
     K_STR("scrobble", scrobble),
     K_STR("clock", clock),
     K_STR("lr", lr),
+    K_STR("home", home),
     K_STR("theme_opts", theme_opts),
 };
 #define KEY_COUNT (sizeof k_keys / sizeof k_keys[0])

@@ -23,9 +23,11 @@
 
 #define HOME_STATUS_H 22
 #define HOME_ROWS     5
+#define HOME_TILES    6   /* grid: the rows plus Bluetooth */
 
 static home_ap30_actions_t s_act;
 static int s_cursor;
+static const uint8_t *s_icons;   /* non-NULL: draw the grid */
 
 static const char *const k_label[HOME_ROWS] = {
     "Now Playing", "Library", "Files", "Settings", "Games",
@@ -35,9 +37,25 @@ static const char *const k_caption[HOME_ROWS] = {
     "Sound, display, system", "Game Boy / Color (Games)",
 };
 
+static const char *const k_tile[HOME_TILES] = {
+    "Playing", "Library", "Files", "Settings", "Games", "Bluetooth",
+};
+
 void home_ap30_set_actions(const home_ap30_actions_t *a)
 {
     s_act = *a;
+}
+
+void home_ap30_set_icons(const uint8_t *set)
+{
+    s_icons = set;
+    if (!set && s_cursor >= HOME_ROWS)
+        s_cursor = 0;
+}
+
+int home_ap30_is_grid(void)
+{
+    return s_icons != 0;
 }
 
 /* 8x8 glyphs at 2x: a 16x16 cell per character, opaque. */
@@ -74,12 +92,12 @@ static void home_draw(void)
 
     display_clear(THEME_COLOR_BG);
 
-    display_draw_text(10, 5, PRODUCT_NAME, THEME_COLOR_ACCENT, THEME_COLOR_BG);
+    display_draw_text(THEME_TITLE_INSET, 5, PRODUCT_NAME, THEME_COLOR_ACCENT, THEME_COLOR_BG);
     if (s_act.status) {
         const char *st = s_act.status();
 
         if (st && st[0]) {
-            int tx = DISPLAY_W - 10 - THEME_TEXT_W(font_cells(st));
+            int tx = DISPLAY_W - THEME_TITLE_INSET - THEME_TEXT_W(font_cells(st));
 
             display_draw_text(tx, 5, st, THEME_COLOR_DIM, THEME_COLOR_BG);
         }
@@ -87,6 +105,10 @@ static void home_draw(void)
     display_fill_rect(0, HOME_STATUS_H - 2, DISPLAY_W - 1, HOME_STATUS_H - 2,
                       THEME_COLOR_DIM);
 
+    if (s_icons) {
+        home_grid_draw(s_icons, s_cursor, k_tile, HOME_STATUS_H);
+        return;
+    }
     for (i = 0; i < HOME_ROWS; i++) {
         int y = HOME_STATUS_H + i * row_h;
         int sel = (i == s_cursor);
@@ -113,6 +135,7 @@ static void run(int i)
     case 2: fn = s_act.files;       break;
     case 3: fn = s_act.settings;    break;
     case 4: fn = s_act.games;       break;
+    case 5: fn = s_act.bluetooth;   break;
     }
     if (fn)
         fn();
@@ -120,14 +143,23 @@ static void run(int i)
 
 static void home_event(const input_event_t *ev)
 {
+    int n = s_icons ? HOME_TILES : HOME_ROWS;
+    int step = s_icons ? 3 : 1;   /* grid: Up/Down change row */
+
     if (ev->kind == INPUT_LONG || ev->kind == INPUT_RELEASE)
         return;
     switch (ev->type) {
     case KEY_UP:
-        s_cursor = (s_cursor + HOME_ROWS - 1) % HOME_ROWS;
+        s_cursor = (s_cursor + n - step) % n;
         break;
     case KEY_DOWN:
-        s_cursor = (s_cursor + 1) % HOME_ROWS;
+        s_cursor = (s_cursor + step) % n;
+        break;
+    case KEY_LEFT:                /* delivered only while the grid is up */
+        s_cursor = (s_cursor + n - 1) % n;
+        break;
+    case KEY_RIGHT:
+        s_cursor = (s_cursor + 1) % n;
         break;
     case KEY_SELECT:
         if (ev->kind == INPUT_PRESS)

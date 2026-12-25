@@ -192,12 +192,13 @@ static void bt_draw(void)
     display_clear(THEME_COLOR_BG);
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X("Bluetooth"),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       "Bluetooth", THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     display_fill_rect(0, THEME_TITLE_H - 1, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_FG);
     if (status != 0 && status[0] != '\0') {
-        int tx = DISPLAY_W - THEME_PAD -
+        int tx = DISPLAY_W - THEME_TITLE_INSET -
                  THEME_TEXT_W((int)strlen(status));
 
         if (tx > THEME_PAD + THEME_TEXT_W(10))

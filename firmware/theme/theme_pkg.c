@@ -104,7 +104,7 @@ void theme_layout_defaults(theme_layout_t *l)
     l->np_vol_y = 162;
     l->np_vol_h = 2;
 #ifdef BOARD_AP30
-    /* AP30 canvas 270 x 216: roomier rows, text clear of the rounded
+    /* AP30 canvas 284 x 216: roomier rows, text clear of the rounded
      * corners, Now Playing spread over the taller screen. */
     l->pad = 10;
     l->title_h = 20;

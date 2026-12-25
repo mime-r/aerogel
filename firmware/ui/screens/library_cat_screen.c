@@ -219,7 +219,8 @@ static void cat_draw(void)
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
     cat_title(title, sizeof title);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF, title,
+    display_draw_text(THEME_TITLE_X(title),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF, title,
                       THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
 
     if (total == 0u) {

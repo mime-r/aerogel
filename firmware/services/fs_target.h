@@ -20,6 +20,8 @@ void fs_target_unmount(int idx);
 
 /* "FAT32" / "exFAT" / "FAT16", or NULL when not mounted. */
 const char *fs_target_type(int idx);
+/* Mounted volume's name, "" when idx holds none. */
+const char *fs_target_name(int idx);
 
 /* ---- in-place writes (no FAT-table writes, no allocation) --------------- */
 

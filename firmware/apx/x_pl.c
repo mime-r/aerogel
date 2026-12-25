@@ -101,12 +101,13 @@ static void title_bar(const char *title, const char *right)
 {
     display_clear(THEME_COLOR_BG);
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1, THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF, title,
+    display_draw_text(THEME_TITLE_X(title),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF, title,
                       THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     display_fill_rect(0, THEME_TITLE_H - 1, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_FG);
     if (right)
-        display_draw_text(DISPLAY_W - THEME_PAD - THEME_TEXT_W(font_cells(right)),
+        display_draw_text(DISPLAY_W - THEME_TITLE_INSET - THEME_TEXT_W(font_cells(right)),
                           THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF, right,
                           THEME_COLOR_DIM, THEME_COLOR_TITLE_BG);
 }

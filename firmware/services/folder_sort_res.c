@@ -9,6 +9,7 @@
 #include "scratch.h"
 
 uint8_t fsort_off;
+uint8_t fsort_hold;
 
 #ifdef BOARD_AP30
 #include "startup/apx.h"

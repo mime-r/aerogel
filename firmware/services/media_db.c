@@ -25,14 +25,14 @@ static uint32_t   s_rd_count;
 #ifdef BOARD_AP30
 /* Read-ahead for media_db_get() (issue #16). A library view walks every
  * record; one record at a time cost one card command per 512 bytes (~5 s for
- * 5800 tracks). 16 KiB at a time reads as a few multi-block commands. The
+ * 5800 tracks). 12 KiB at a time reads as a few multi-block commands. The
  * buffer is RAM the boot loader used for its data (0x0304A000..0x03050000,
  * issue #19): free once the loader has handed over, and only touched after
- * the card is mounted. Above the apx window (ends 0x0304A000). */
+ * the card is mounted. Above the apx window (FW_EXT, ends 0x0304D000). */
 #ifndef RA_BUF                          /* host tests point it at a buffer */
-#define RA_BUF   ((uint8_t *)0x0304C000u)
+#define RA_BUF   ((uint8_t *)0x0304D000u)
 #endif
-#define RA_BYTES 0x4000u
+#define RA_BYTES 0x3000u
 static uint32_t s_ra_off, s_ra_len;     /* file bytes held; len 0 = none */
 #endif
 

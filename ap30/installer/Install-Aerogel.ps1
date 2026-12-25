@@ -27,11 +27,12 @@
   .\Install-Aerogel.ps1 -Action Install
   .\Install-Aerogel.ps1 -Action Restore  # back to stock firmware
   .\Install-Aerogel.ps1 -Action SdCard -SdDrive E:
+  .\Install-Aerogel.ps1 -Action Internal   # internal storage, no SD card
   .\Install-Aerogel.ps1 -Action Image -OutDir out   # build only, no player
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Menu', 'Install', 'Restore', 'RestoreFull', 'RestoreBackup', 'Backup', 'Check', 'SdCard', 'Image')]
+    [ValidateSet('Menu', 'Install', 'Restore', 'RestoreFull', 'RestoreBackup', 'Backup', 'Check', 'SdCard', 'Internal', 'Image')]
     [string]$Action = 'Menu',
     [string]$Stock,           # path to HIFIYF18.IMG (searched for if omitted)
     [string]$Bin,             # path to aerogel_ap30.bin (default: next to this script)
@@ -67,6 +68,8 @@ $M1_BSS_LEN  = 0x244          # module 1 bss length (entry 1, word 7): 0 in stoc
 $WIN_OFF     = 0x29A8C        # module 0 code in the IMG
 $WIN_MAX     = 0x38000        # largest code window (ends at 0x03088000)
 $FIRST_LBA   = 1
+$INTERNAL_MAX     = 512MB     # the internal storage is far smaller than any SD card
+$INTERNAL_CLUSTER = 32KB      # Aerogel's file code is slow on the 512-byte factory clusters
 $LAST_LBA    = [int][Math]::Floor(($WIN_OFF + $WIN_MAX - 1) / 512)   # 0x30D
 $COUNT       = $LAST_LBA - $FIRST_LBA + 1                             # 781
 
@@ -94,7 +97,13 @@ function Get-Sha([byte[]]$b, [int]$off = 0, [int]$len = -1) {
     try { return ([BitConverter]::ToString($h.ComputeHash($b, $off, $len)) -replace '-', '') }
     finally { $h.Dispose() }
 }
-function Get-FileSha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+# Not Get-FileHash: Windows PowerShell started from a PowerShell 7 terminal cannot find it.
+function Get-FileSha($p) {
+    $s = [IO.File]::OpenRead((Resolve-Path -LiteralPath $p).ProviderPath)
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($h.ComputeHash($s)) -replace '-', '') }
+    finally { $h.Dispose(); $s.Dispose() }
+}
 function U32([byte[]]$b, [int]$o) { [BitConverter]::ToUInt32($b, $o) }
 function Slice([byte[]]$b, [int]$o, [int]$n) { $r = New-Object byte[] $n; [Array]::Copy($b, $o, $r, 0, $n); return $r }
 
@@ -372,27 +381,28 @@ function Invoke-Install {
     Offer-SdCard
 }
 
-# The SD card files (fonts, decoders, aerogel.apx) are part of Aerogel and
-# must match the firmware, so an install or update is only finished once they
-# are on the card: this step is not optional.
+# Aerogel's files (fonts, decoders, aerogel.apx) are part of it and must match
+# the firmware, so an install or update is only finished once they are on the
+# SD card or on the internal storage: this step is not optional.
 function Offer-SdCard {
     if ($SdDrive -and (Invoke-SdCard)) { return }
     Say ""
-    Step "Last step: the SD card (required)"
-    Say "Aerogel keeps part of itself on the SD card (Library, playlists, quick"
-    Say "settings, games, decoders). The files must match this firmware."
+    Step "Last step: Aerogel's files (required)"
+    Say "Aerogel keeps part of itself in files (Library, playlists, quick"
+    Say "settings, games, decoders), on the SD card or, with no card, on the"
+    Say "player's internal storage. The files must match this firmware."
     Say "  1. Restart the player as above."
     Say "  2. Plug it in and choose 'USB storage' on the player"
     Say "     (or put its microSD card in a card reader)."
     while ($true) {
-        [void](Read-Host "Press Enter when the card shows up on this PC")
+        $how = Read-Host "Press Enter when the drive shows up on this PC (no SD card: type I, then Enter)"
         $ok = $false
-        try { $ok = Invoke-SdCard } catch { if ("$_" -ne 'aerogel-stop') { Write-Host "Error: $_" -ForegroundColor Red } }
+        try { $ok = if ($how -match '^\s*[Ii]') { Invoke-Internal } else { Invoke-SdCard } } catch { if ("$_" -ne 'aerogel-stop') { Write-Host "Error: $_" -ForegroundColor Red } }
         if ($ok) {
             Good "Aerogel is fully installed."
             return
         }
-        Warn "The SD card is not set up yet. The install is not finished without it."
+        Warn "The files are not copied yet. The install is not finished without them."
     }
 }
 
@@ -477,6 +487,61 @@ function Invoke-Image {
     Good ("image_sectors.bin: LBA {0}, {1} sectors, SHA-256 {2}" -f $FIRST_LBA, $COUNT, (Get-Sha $range))
 }
 
+function Copy-Rechord([string]$drive) {
+    $src = Join-Path $Here 'sd'
+    $dst = "$drive\.rechord"
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    # Every file under sd\.rechord, sub-folders included (codecs\*.bin are
+    # the decoders for ALAC / AAC / Vorbis / Opus). Other files already on the
+    # card's .rechord (library, settings) are left alone.
+    $root = (Resolve-Path -LiteralPath (Join-Path $src '.rechord')).Path
+    foreach ($f in Get-ChildItem -LiteralPath $root -File -Recurse) {
+        $rel = $f.FullName.Substring($root.Length).TrimStart('\')
+        $to = Join-Path $dst $rel
+        $dir = Split-Path -Parent $to
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        Copy-Item -LiteralPath $f.FullName -Destination $to -Force
+        Say "  copied $rel"
+    }
+}
+
+# The player's internal storage as Aerogel shows it over USB: the one removable
+# drive too small to be an SD card. The player exposes only that user volume,
+# so nothing here can reach the firmware or the recovery area.
+function Invoke-Internal {
+    if (-not (Test-Path -LiteralPath (Join-Path $Here 'sd\.rechord'))) { Fail "the sd folder is missing next to this script. Extract the whole release zip." }
+    $vols = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter -and $_.Size -gt 0 -and $_.Size -lt $INTERNAL_MAX })
+    if ($vols.Count -ne 1) {
+        Warn ("Found {0} drives that look like the player's internal storage (need exactly 1)." -f $vols.Count)
+        Say  "Switch on the player with Aerogel, plug it in, choose 'USB storage' and run this option again."
+        return
+    }
+    $vol = $vols[0]
+    $drive = "$($vol.DriveLetter):"
+    Say ("Internal storage: {0}  {1}  {2:N0} MB  {3}" -f $drive, $vol.FileSystem, ($vol.Size / 1MB), $vol.FileSystemLabel)
+    # A small USB stick fits the size rule too: the player names itself over USB.
+    $disk = Get-Partition -DriveLetter $vol.DriveLetter -ErrorAction SilentlyContinue | Get-Disk -ErrorAction SilentlyContinue
+    if ("$($disk.FriendlyName)" -notmatch 'ReChord|ECHO MINI|Aerogel|AP30') {
+        Warn ("$drive calls itself '{0}', not the player. Is the player on 'USB storage'?" -f $disk.FriendlyName)
+        if (-not (Confirm-Action "Use $drive anyway?")) { return }
+    }
+    if ($vol.AllocationUnitSize -lt $INTERNAL_CLUSTER) {
+        $n = @(Get-ChildItem -LiteralPath "$drive\" -Recurse -File -Force -ErrorAction SilentlyContinue |
+               Where-Object { $_.FullName -notlike '*\System Volume Information\*' }).Count
+        Warn "It must be formatted once, or Aerogel writes to it very slowly."
+        Warn "This ERASES the $n file(s) on the internal storage. Copy your music off it first."
+        Say  "The firmware and the SD card are not touched."
+        if (-not (Confirm-Action "Format $drive now?")) { return }
+        & cmd /c "format $drive /FS:FAT /A:32K /V:AP30 /Q /Y" | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "format failed on $drive" }
+        if ((Get-Volume -DriveLetter $drive[0]).AllocationUnitSize -lt $INTERNAL_CLUSTER) { Fail "$drive was not formatted with 32 KB clusters" }
+    }
+    Copy-Rechord $drive
+    Good "Internal storage ready: Aerogel now starts without an SD card."
+    Good "Eject the drive before you unplug the player."
+    return $true
+}
+
 function Invoke-SdCard {
     $src = Join-Path $Here 'sd'
     if (-not (Test-Path -LiteralPath (Join-Path $src '.rechord'))) { Fail "the sd folder is missing next to this script. Extract the whole release zip." }
@@ -492,7 +557,8 @@ function Invoke-SdCard {
         Say "Removable drives:"
         $i = 1
         foreach ($v in $vols) {
-            Say ("  {0}. {1}:  {2,-6} {3,8:N1} GB  {4}" -f $i, $v.DriveLetter, $v.FileSystem, ($v.Size / 1GB), $v.FileSystemLabel)
+            $what = if ($v.Size -gt 0 -and $v.Size -lt $INTERNAL_MAX) { '(internal storage, not a card: use option 7)' } else { '' }
+            Say ("  {0}. {1}:  {2,-6} {3,8:N1} GB  {4} {5}" -f $i, $v.DriveLetter, $v.FileSystem, ($v.Size / 1GB), $v.FileSystemLabel, $what)
             $i++
         }
         $pick = Read-Host "Number of the AP30's SD card (Enter = cancel)"
@@ -511,23 +577,19 @@ function Invoke-SdCard {
     }
     if ($vol.DriveType -ne 'Removable') { Warn "$drive is not a removable drive." ; if (-not (Confirm-Action "Use it anyway?")) { return } }
     if ($vol.SizeRemaining -lt 8MB) { Fail "$drive needs at least 8 MB free" }
-    $dst = "$drive\.rechord"
-    New-Item -ItemType Directory -Force $dst | Out-Null
-    # Every file under sd\.rechord, sub-folders included (codecs\*.bin are
-    # the decoders for ALAC / AAC / Vorbis / Opus). Other files already on the
-    # card's .rechord (library, settings) are left alone.
-    $root = (Resolve-Path -LiteralPath (Join-Path $src '.rechord')).Path
-    foreach ($f in Get-ChildItem -LiteralPath $root -File -Recurse) {
-        $rel = $f.FullName.Substring($root.Length).TrimStart('\')
-        $to = Join-Path $dst $rel
-        $dir = Split-Path -Parent $to
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
-        Copy-Item -LiteralPath $f.FullName -Destination $to -Force
-        Say "  copied $rel"
-    }
+    Copy-Rechord $drive
     foreach ($name in @('Music', 'Playlists', 'Games')) {
         $dir = "$drive\$name"
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory $dir | Out-Null; Say "  created $name folder" }
+    }
+    # An internal storage that already holds Aerogel's files is what the player
+    # starts from: left on the old version it would hide the card just set up.
+    foreach ($v in @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter -and $_.Size -gt 0 -and $_.Size -lt $INTERNAL_MAX })) {
+        $other = "$($v.DriveLetter):"
+        if ($other -ne $drive -and (Test-Path -LiteralPath "$other\.rechord\aerogel.apx")) {
+            Say "Updating Aerogel's files on the internal storage ($other) too:"
+            Copy-Rechord $other
+        }
     }
     Good "SD card ready. Put your music anywhere on the card (Music\ is a good place),"
     Good "M3U playlists in Playlists\ and Game Boy games in Games\."
@@ -547,6 +609,7 @@ function Show-Menu {
         Write-Host "  4. Back up the player's firmware only"
         Write-Host "  5. Check what is installed"
         Write-Host "  6. Restore stock firmware (full rewrite, last resort)"
+        Write-Host "  7. Copy Aerogel's files to the internal storage again (no SD card)"
         Write-Host "  Q. Quit"
         $c = Read-Host "Choose"
         try {
@@ -557,6 +620,7 @@ function Show-Menu {
                 '^4$' { Invoke-Backup }
                 '^5$' { Invoke-Check }
                 '^6$' { $s = Pick-Stock (Read-Stocks); Invoke-RestoreFull (Slice $s.Bytes 0 ($FW1_SECTORS * 512)) "stock firmware v$($s.Ver)" }
+                '^7$' { [void](Invoke-Internal) }
                 '^[qQ]$' { return }
             }
         } catch {
@@ -580,6 +644,7 @@ try {
         'Backup'        { Invoke-Backup }
         'Check'         { Invoke-Check }
         'SdCard'        { [void](Invoke-SdCard) }
+        'Internal'      { [void](Invoke-Internal) }
         'Image'         { Invoke-Image }
     }
 } catch {

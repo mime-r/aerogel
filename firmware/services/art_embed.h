@@ -12,6 +12,9 @@
 /* Decode the embedded cover of `path`: 0 = ok, < 0 = none / unsupported. */
 int art_embed_load(const char *path);
 void art_embed_clear(void);
+/* Optional: polled while a JPEG decodes; non-zero ends the decode at once
+ * (art_embed_load() then fails). Lets a key press cut a slow cover short. */
+extern int (*art_embed_abort)(void);
 int art_embed_ok(void);
 /* ART_EMBED_SIDE x ART_EMBED_SIDE RGB565 rows, or NULL when none. */
 const uint16_t *art_embed_pixels(void);

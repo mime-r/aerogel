@@ -79,3 +79,6 @@ ap30/installer/log/
 ap30/installer/aerogel_ap30.bin*
 ap30/installer/sd/
 *.IMG
+
+# MSYS crash dumps
+*.stackdump

@@ -70,4 +70,20 @@ int font_cells(const char *s);          /* drivers/font.c */
 #define THEME_SCROLLBAR_W      3   /* right-edge scrollbar width, px        */
 #define THEME_TEXT_W(len)      ((int)(len) * THEME_FONT_W)
 
+/* Title bar: the AP30's rounded glass hides its ends, so the title is
+ * centred and right-hand status stays THEME_TITLE_INSET in. */
+#ifdef BOARD_AP30
+#define THEME_TITLE_INSET      30
+#define THEME_TITLE_X(s)       theme_title_x(DISPLAY_W - THEME_TEXT_W(font_cells(s)))
+static inline int theme_title_x(int room)   /* display width - text width */
+{
+    int x = room / 2;
+
+    return x < THEME_TITLE_INSET ? THEME_TITLE_INSET : x;
+}
+#else
+#define THEME_TITLE_INSET      THEME_PAD
+#define THEME_TITLE_X(s)       THEME_PAD
+#endif
+
 #endif /* RECHORD_UI_THEME_H */

@@ -64,9 +64,9 @@ int apx_load(void)
 void apx_missing(void)
 {
     display_clear(0x0000u);
-    display_draw_text(16, 80, "Needs the SD card files", 0xFFFFu, 0x0000u);
-    display_draw_text(16, 104, "Run the installer:", 0x8410u, 0x0000u);
-    display_draw_text(16, 124, "Set up the SD card", 0x8410u, 0x0000u);
+    display_draw_text(16, 80, "Aerogel files missing", 0xFFFFu, 0x0000u);
+    display_draw_text(16, 104, "Run the installer to", 0x8410u, 0x0000u);
+    display_draw_text(16, 124, "copy them again", 0x8410u, 0x0000u);
     display_flush_rows(0, DISPLAY_H - 1);
     while (keys_power() || keys_adc() < 950)
         panel_io_delay_ms(5);

@@ -1,0 +1,6 @@
+# Theme packages are size-capped text (4096 bytes a skin): keep them LF on
+# every checkout, or a Windows clone pushes them past the cap. Shell scripts
+# must stay LF to run at all.
+*.cfg  text eol=lf
+*.skin text eol=lf
+*.sh   text eol=lf

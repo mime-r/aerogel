@@ -30,18 +30,23 @@
  * 296 x 240 visible; logical column x is panel column x + 24, rows map
  * 1:1 (ap30/docs/HARDWARE.md, confirmed on the device 2026-12-14).
  *
- * The glass has ~40 px rounded corners, so the UI gets a corner-safe
- * viewport: inset AP30_SAFE_X / AP30_SAFE_Y on every side (a corner of the
- * inset rectangle sits on the arc when inset >= 0.29 * radius). The border
- * outside it is cleared black once at init and never drawn again.
+ * The glass has rounded corners (about 55 px; photos of 2026-12-21). The viewport is inset AP30_SAFE_X /
+ * AP30_SAFE_Y on every side and display.c masks its corners along the arc
+ * (AP30_CORNER_R), so the UI uses 284 x 216 of the 296 x 240 the panel
+ * shows. The default layout (theme_pkg.c) keeps text 10 px in so it clears
+ * the mask. The border outside the viewport takes the
+ * colour of the last display_clear().
  */
 #define AP30_PANEL_W 296
 #define AP30_PANEL_H 240
 #define AP30_PANEL_X0 24      /* controller column of visible x = 0 */
-#define AP30_SAFE_X 13
-#define AP30_SAFE_Y 12
-#define DISPLAY_W (AP30_PANEL_W - 2 * AP30_SAFE_X)   /* 270 */
-#define DISPLAY_H (AP30_PANEL_H - 2 * AP30_SAFE_Y)   /* 216 */
+#define AP30_SAFE_X 6
+#define AP30_SAFE_Y 6         /* top */
+/* Bottom: a wider band, so the last list row ends above the corner arcs
+ * (titles are centred instead, ui/theme.h THEME_TITLE_X). */
+#define AP30_SAFE_BOTTOM 18
+#define DISPLAY_W (AP30_PANEL_W - 2 * AP30_SAFE_X)   /* 284 */
+#define DISPLAY_H (AP30_PANEL_H - AP30_SAFE_Y - AP30_SAFE_BOTTOM)   /* 216 */
 #define PANEL_ROW_OFFSET AP30_SAFE_Y
 #define PANEL_COL_OFFSET (AP30_PANEL_X0 + AP30_SAFE_X)
 #define DISPLAY_ROW_BYTES (DISPLAY_W * 2)

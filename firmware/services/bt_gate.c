@@ -84,7 +84,7 @@ void bt_link_power_off(void)                  { if (s_up) btx_link_power_off(); 
 const char *bt_link_status_text(void)
 {
     if (!apx_ok())
-        return "Needs SD files";
+        return "Needs Aerogel files";
     if (!s_up)
         return "Off";
     return btx_link_status_text();

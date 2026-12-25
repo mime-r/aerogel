@@ -47,6 +47,7 @@
 #include "game_ap.h"
 
 #define GAME_X0      ((DISPLAY_W - 240) / 2)
+#define GAME_Y0      ((DISPLAY_H - 216) / 2)
 #define SAVE_IDLE_MS 2000UL
 #define KEY_POLL_MS  4UL
 #define SPLASH_MS    1500UL
@@ -253,7 +254,7 @@ static void draw(const void *fb, uint32_t fb_fmt)
 {
     int y;
 
-    display_stream_begin(GAME_X0, 0, GAME_X0 + 239, 215);
+    display_stream_begin(GAME_X0, GAME_Y0, GAME_X0 + 239, GAME_Y0 + 215);
     for (y = 0; y < 216; y++) {
         int sy = y * 2 / 3;
 

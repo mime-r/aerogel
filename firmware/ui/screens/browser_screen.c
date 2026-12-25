@@ -292,7 +292,8 @@ static void browser_screen_draw(void)
     /* title bar: current path */
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X(s_state.path),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       s_state.path, THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
 
     /* visible rows from the fetch window */

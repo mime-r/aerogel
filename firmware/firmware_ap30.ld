@@ -97,12 +97,25 @@ MEMORY
        ours; the linker now refuses to lay .bss into it. */
     FW_RAM  (rwx) : ORIGIN = 0x03004000, LENGTH = 0x0003D400   /* to 0x03041400 */
 
-    /* FW_EXT: the top 31 KiB of AP RAM runs aerogel.apx, code loaded from the
+    /* RAM_HI: 96 KiB above the code window, probed free at run time on an
+       AP30 (v1.8.3). The stock loader runs from here during boot, so nothing
+       is loaded or zeroed here: only data first written after boot. */
+    /* The last 16 bytes stay out: the stock firmware is reported to keep its
+       reboot flag at 0x0309FFF0 (review of PR 52). */
+    RAM_HI  (rw)  : ORIGIN = 0x03088000, LENGTH = 0x00017FF0   /* to 0x0309FFF0 */
+
+    /* FW_EXT: 47 KiB of AP RAM runs aerogel.apx, code loaded from the
        SD card at mount (startup/apx.c). Not part of the flashed image.
        (16 KiB from 0x03046000 until the Bluetooth stack moved in; 31 KiB
        since the cover decoder state moved into the work region, v64;
-       35 KiB since mkdir's zero table and the log text buffer left .bss, v83.) */
-    FW_EXT  (rwx) : ORIGIN = 0x03041400, LENGTH = 0x00008C00   /* to 0x0304A000 */
+       35 KiB since mkdir's zero table and the log text buffer left .bss, v83.
+       59 KiB since 0x0304A000..0x03050000 was probed on an AP30 (v1.8.3):
+       it holds data, is not a mirror, and stayed untouched through 33 min
+       of playback, Bluetooth, a game, USB storage and an index update. The
+       0x0304A000 ceiling still holds for .bss (zeroed at reset); this region
+       is only written after the card is mounted.) */
+    /* Ends where the library read-ahead buffer starts (media_db.c RA_BUF). */
+    FW_EXT  (rwx) : ORIGIN = 0x03041400, LENGTH = 0x0000BC00   /* to 0x0304D000 */
 }
 
 /* ---- stacks ----------------------------------------------------------- */
@@ -129,28 +142,7 @@ SECTIONS
         KEEP(*(.vectors))
     } > FW_CODE
 
-    /* AP30: the skin engine runs from the second window. Listed before .text
-       so these input sections match here first. Nothing here may be needed
-       before the ROM hands over (it is ordinary code, called from the UI). */
-    .text2 :
-    {
-        *theme_skin.o(.text* .rodata*)
-        *theme_pkg.o(.text* .rodata*)
-        *usb_dac_rknanoc.o(.text* .rodata*)   /* polled UAC2 DAC */
-        *art_embed.o(.text* .rodata*)         /* cover art (embedded / folder) */
-        *font12.o(.text* .rodata*)            /* 12 px font (v70: jpeg_small moved to the apx) */
-        /* m4a.o / ogg.o (MP4 / Ogg probes) live in FW_CODE: room for game_ap */
-        *mp4_lite.o(.text* .rodata*)
-        *apx.o(.text* .rodata*)               /* aerogel.apx loader */
-        *bt_proto.o(.text* .rodata*)          /* Bluetooth frames (core) */
-        *bt_gate.o(.text* .rodata*)           /* Bluetooth gate to aerogel.apx */
-        /* crash_record.o back in FW_CODE: room here for PNG covers in art_embed */
-        *media_scan.o(.text* .rodata*)        /* index walk (cold; room for diagnostics) */
-        *scratch.o(.text* .rodata*)           /* scratch owner (room for the sort loader) */
-        . = ALIGN(4);
-    } > FW_CODE2
-
-    /* aerogel.apx (startup/apx.h): listed before .text/.data/.bss so these
+    /* aerogel.apx (startup/apx.h): listed before .text2/.text/.data/.bss so these
        objects' sections land here. Header first; build.sh extracts .apx. */
     .apx :
     {
@@ -167,6 +159,22 @@ SECTIONS
         *jpeg_small.o(.text* .rodata* .data*) /* cover JPEGs; art_embed checks apx_ok() */
         *art_png.o(.text* .rodata* .data*)    /* PNG cover cache; callers check apx_ok() */
         *library_cat_screen.o(.text* .rodata* .data*) /* pushed by library_screen */
+        *eq_screen.o(.text* .rodata* .data*)  /* pushed by settings_screen when apx_ok() */
+        *home_grid_ap30.o(.text* .rodata* .data*) /* home_ap30 gets icons only when apx_ok() */
+        /* Theme package reader: reached only through theme_pkg_apply() and
+           theme_pkg_scan(), which check g_apx_ok (theme_runtime.c). */
+        *theme_file.o(.text* .rodata*)
+        *theme_runtime.o(.text.pkg_apply* .text.scan_cb* .text.read_text*
+                         .rodata.pkg_apply* .rodata.scan_cb* .rodata.read_text*)
+        *theme_pkg.o(.text.theme_layout_parse .rodata.theme_layout_parse*
+                     .rodata.k_keys .text.parse_int .text.span_int .text.word_is
+                     .text.key_is .text.span_copy .text.valid_asset_path
+                     .text.parse_path_value
+                     .text.theme_opts_decode .text.theme_opts_encode_entry
+                     .text.theme_opt_set .text.theme_opts_values
+                     .text.theme_opts_apply)
+        /* The theme options screen (settings_screen.o) is back in FW_CODE: room
+           there since the Core B image left the flashed image. */
         . = ALIGN(4);
         _apx_load_end = .;
     } > FW_EXT
@@ -181,10 +189,38 @@ SECTIONS
         *bt_hw.o(.bss* COMMON)
         *bluetooth_screen.o(.bss* COMMON)
         *library_cat_screen.o(.bss* COMMON)
+        *eq_screen.o(.bss* COMMON)
+        *home_grid_ap30.o(.bss* COMMON)
         . = ALIGN(4);
         _apx_bss_end = .;
     } > FW_EXT
     ASSERT(_apx_start == 0x03041400, "aerogel.apx must start at APX_BASE")
+
+    /* AP30: the skin engine runs from the second window. Listed before .text
+       so these input sections match here first. Nothing here may be needed
+       before the ROM hands over (it is ordinary code, called from the UI). */
+    .text2 :
+    {
+        *theme_skin.o(.text* .rodata*)
+        *theme_pkg.o(.text* .rodata*)         /* minus the parser, taken by .apx above */
+        *usb_dac_rknanoc.o(.text* .rodata*)   /* polled UAC2 DAC */
+        *art_embed.o(.text* .rodata*)         /* cover art (embedded / folder) */
+        *font12.o(.text* .rodata*)            /* 12 px font (v70: jpeg_small moved to the apx) */
+        /* m4a.o / ogg.o (MP4 / Ogg probes) live in FW_CODE: room for game_ap */
+        *mp4_lite.o(.text* .rodata*)
+        *apx.o(.text* .rodata*)               /* aerogel.apx loader */
+        *bt_proto.o(.text* .rodata*)          /* Bluetooth frames (core) */
+        *bt_gate.o(.text* .rodata*)           /* Bluetooth gate to aerogel.apx */
+        /* crash_record.o back in FW_CODE: room here for PNG covers in art_embed */
+        *media_scan.o(.text* .rodata*)        /* index walk (cold; room for diagnostics) */
+        *scratch.o(.text* .rodata*)           /* scratch owner (room for the sort loader) */
+        . = ALIGN(4);
+    } > FW_CODE2
+
+    .ram_hi (NOLOAD) :
+    {
+        *(.ram_hi*)
+    } > RAM_HI
 
     .text : ALIGN(4)   /* not ".text ALIGN(4) :": that would take '.' from .text2 */
     {

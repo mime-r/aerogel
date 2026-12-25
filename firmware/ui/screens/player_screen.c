@@ -19,9 +19,9 @@
 #include "../../services/art_pack.h"
 #include "../../services/art_embed.h"
 #include "../../services/log.h"
-#include "vol_range.h"
 #include "drivers/font.h"   /* font_cells */
 #endif
+#include "vol_range.h"     /* every board: the volume row uses it */
 
 #define PLAYER_BAR_X0   (theme_layout()->pad)
 #define PLAYER_BAR_X1   (DISPLAY_W - 1 - theme_layout()->pad)
@@ -219,7 +219,8 @@ static void player_screen_draw_ap30(void)
 
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X("Now playing"),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       "Now playing", THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     display_fill_rect(0, THEME_TITLE_H - 1, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_FG);
@@ -342,7 +343,8 @@ static void player_screen_draw(void)
     /* title bar */
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X("Now playing"),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       "Now playing", THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     /* Same 1 px header rule as every list screen (BRNOMT-72). */
     display_fill_rect(0, THEME_TITLE_H - 1, DISPLAY_W - 1, THEME_TITLE_H - 1,
@@ -862,8 +864,18 @@ void player_screen_refresh(void)
     old_playing = s_playing;
     st = player_get_state();
     if (st == PLAYER_ERROR) {
-        if (!s_status[0])
+        if (!s_status[0]) {
+#if AP_BCORE_SD
+            /* The decoder core loads from bbcore.bin: not running after a
+             * failed start = the file is missing or from another release. */
+            extern int ap_core_b_running(void);
+
+            if (!ap_core_b_running())
+                player_screen_set_status("Aerogel files missing");
+            else
+#endif
             player_screen_set_status("no audio renderer");
+        }
         if (s_playing)
             player_screen_set_playing(false);
         return;

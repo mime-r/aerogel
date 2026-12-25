@@ -130,7 +130,8 @@ void menu_draw(const menu_model_t *model, const menu_view_t *view)
     /* title bar */
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X(model->title ? model->title : ""),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       model->title ? model->title : "",
                       THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     /* One-pixel rule under the title: grouping without a colored band. */
@@ -142,7 +143,7 @@ void menu_draw(const menu_model_t *model, const menu_view_t *view)
         const char *st = model->status_text();
 
         if (st != 0 && st[0] != '\0') {
-            int tx = DISPLAY_W - THEME_PAD - THEME_TEXT_W(font_cells(st));
+            int tx = DISPLAY_W - THEME_TITLE_INSET - THEME_TEXT_W(font_cells(st));
 
             if (tx > THEME_PAD)
                 display_draw_text(tx, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,

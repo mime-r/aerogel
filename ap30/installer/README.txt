@@ -22,9 +22,10 @@ QUICK START (Windows 10/11)
      (https://zadig.akeo.ie, Options > List All Devices, device 2207 262D).
 4. When it says "Written and verified": unplug, hold POWER 10-15 s,
    then press POWER.
-5. The installer then sets up the SD card (required, part of Aerogel):
+5. The installer then copies Aerogel's files (required, part of Aerogel):
    plug the player in, choose "USB storage" on it (or use a card reader),
-   press Enter and pick the card.
+   press Enter and pick the card. No SD card: type I and Enter, and the
+   files go to the player's internal storage (Windows installer only).
 6. Copy your music to the card (Music\), playlists to Playlists\ and
    Game Boy games to Games\. Eject: the library updates by itself.
 

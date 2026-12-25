@@ -66,6 +66,10 @@ void rknano_i2s_detach(void);
 void rknano_i2s_kick(void);        /* re-arm after producer push / resume */
 void rknano_i2s_hold(int held);    /* 1 = pause feeding, 0 = resume        */
 void rknano_i2s_tx_isr(void);      /* the IRQ handler (INT_ID_I2S1)        */
+/* TX FIFO underruns the hardware flagged since boot: the FIFO itself ran dry
+ * (an audible gap), which the PCM ring counter (IPC_SH_UNDERRUNS) cannot see.
+ * A stop or a pause empties the FIFO too and counts once. */
+unsigned rknano_i2s_underruns(void);
 
 /* TX FIFO level range observed since rknano_i2s_start() (diag: 00-00 = the
  * TXDR writes vanish, 00-1x = the FIFO drains = SCLK is running). */

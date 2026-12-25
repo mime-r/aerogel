@@ -48,6 +48,7 @@
 #ifdef BOARD_AP30
 #include "drivers/wheel_ap30.h"
 #include "ui/screens/home_ap30.h"
+#include "ui/screens/home_icons.h"
 #include "startup/game_ap.h"
 #include "startup/apx.h"
 #include "apx/x_pl.h"
@@ -118,6 +119,9 @@ static int s_volume_seen;            /* last volume persisted (see loop) */
 static unsigned s_cable_edge_ms = 0x80000000u; /* last VBUS change (ap_ms) */
 static const ui_screen_t usb_choice_screen;    /* defined with the chooser */
 static int s_art_dirty;              /* new track: look up its cover      */
+#define ART_DEFER_MS 250u
+static unsigned s_art_ms;            /* when the lookup was asked for     */
+static unsigned s_art_dir;           /* hash of the cover's folder        */
 static unsigned s_log_ms;            /* last periodic log flush (see loop) */
 static unsigned s_batt_ms;           /* last battery poll (see loop) */
 static unsigned s_idle_ms;           /* last user input / last playing ms */
@@ -149,6 +153,21 @@ static unsigned s_keys_ms;           /* last SARADC key sample             */
 static int      s_key_adc = 1023;    /* last key-ladder sample             */
 static int      s_key_power;         /* last power-key sample              */
 static int      s_keys_fallback;     /* async sampler failed: poll instead */
+
+/* art_embed_abort hook: a key went down while a cover decodes. The decode
+ * holds the loop for seconds on a large JPEG; stop it so the key is handled,
+ * and look the cover up again afterwards (s_art_dirty). */
+static int s_art_abort;
+
+static int art_key_down(void)
+{
+    int adc = 0, pw = 0;
+
+    if (!s_art_abort && !s_keys_fallback && keys_scan_take(&adc, &pw) &&
+            (pw || input_map_adc(adc) != KEY_NONE))
+        s_art_abort = 1;
+    return s_art_abort;
+}
 static unsigned s_player_ms;         /* last Now Playing refresh           */
 
 /* BRNOMT-75: display-off and Hold. Short power toggles the backlight; holding
@@ -394,6 +413,73 @@ static const char *index_text(void)
 /* Read-only eMMC probe for the root menu: size and user volume start. */
 static void sd_probe(void);
 
+#if AP_ISD_PROBE
+/* Internal SD NAND, read-only: mount its user volume as "/Player" (volume 0;
+ * the card is volume 1). No writer is set, so fs_target cannot write to it. */
+static uint32_t s_isd_mbr, s_isd_n;      /* USB window: [mbr, n); 0 = none */
+
+/* Mount the user volume at s_isd_mbr: read-only as "/Player". */
+static int isd_mount(void)
+{
+    int r = fs_target_mount(0, "Player", isd_read, s_isd_mbr);
+#if AP_ISD_PROBE >= 3
+    unsigned long sz;
+
+    /* Once the volume holds Aerogel's files (.rechord copied to it over USB)
+     * it becomes the real, writable "/Internal"; without them "/Internal"
+     * stays the card's alias. Deleting the folder goes back to the card. */
+    if (r == 0 && fs_size_file("/Player/.rechord/aerogel.apx", &sz) == FS_OK) {
+        r = fs_target_mount(0, "Internal", isd_read, s_isd_mbr);
+        if (r == 0)
+            (void)fs_target_set_writer(0, isd_write);
+    }
+#endif
+    if (r != 0)
+        fs_target_unmount(0);
+    return r;
+}
+
+static void isd_probe(void)
+{
+    /* shortcut: the user-volume MBR at the two physical sectors seen on real
+     * units (60 / 62 MiB system zone); read the zone size from the IDB when a
+     * third layout shows up. */
+    static const uint32_t k_mbr[2] = { 0x84000u, 0x85000u };
+    uint32_t buf[128], n = 0, i;
+    const uint8_t *b = (const uint8_t *)buf;
+    int r = isd_init(&n);
+
+    s_isd_mbr = s_isd_n = 0;
+    fs_target_unmount(0);
+    log_printf("isd: init %d sectors %lu", r, (unsigned long)n);
+    snprintf(s_emmc, sizeof s_emmc, "isd init %d", r);
+    if (r != 0)
+        return;
+    snprintf(s_emmc, sizeof s_emmc, "%uM no vol", (unsigned)(n >> 11));
+    for (i = 0; i < 2u; i++) {
+        if (isd_read(k_mbr[i], 1, buf) != 0 || b[510] != 0x55 ||
+            b[511] != 0xAA || b[0x1C2] == 0)    /* any type: the mount checks */
+            continue;
+#if AP_ISD_PROBE >= 2
+        log_printf("isd: writes from %lx: %d", (unsigned long)k_mbr[i],
+                   isd_allow_writes(k_mbr[i]));
+#endif
+        s_isd_mbr = k_mbr[i];
+        r = isd_mount();
+        log_printf("isd: mbr %lx mount %d %s", (unsigned long)k_mbr[i], r,
+                   fs_target_name(0));
+        if (r != 0) {
+            s_isd_mbr = 0;
+            continue;
+        }
+        snprintf(s_emmc, sizeof s_emmc, "%uM %s %s", (unsigned)(n >> 11),
+                 fs_target_type(0), fs_target_name(0));
+        s_isd_n = n;
+        break;
+    }
+}
+#endif
+
 static void emmc_probe(void)
 {
 #ifdef BOARD_AP30
@@ -403,6 +489,15 @@ static void emmc_probe(void)
      * so the loop's card watcher starts from the current state. */
     snprintf(s_emmc, sizeof s_emmc, "NAND, no driver");
     s_sd_in = sd_present();
+#if AP_ISD_PROBE
+    isd_probe();                 /* first: it decides where "/Internal" is */
+#if AP_ISD_PROBE >= 3
+    if (fs_target_name(0)[0] == 'I') {      /* works with no card inserted */
+        log_set_writer(log_write_file);
+        (void)rechord_files_init();
+    }
+#endif
+#endif
     sd_probe();
     return;
 #else
@@ -1131,6 +1226,13 @@ static void usb_storage_card(const char *title, int r, uint32_t rd, uint32_t wr)
     if (sd_sectors())
         snprintf(b, sizeof b, "%u MB, read/write", (unsigned)(sd_sectors() >> 11));
     kv(1, "SD card", sd_sectors() ? b : "no card");
+#if AP_ISD_PROBE
+    if (s_isd_mbr) {
+        snprintf(b, sizeof b, "%u MB, %s", (unsigned)((s_isd_n - s_isd_mbr) >> 11),
+                 AP_ISD_PROBE >= 2 ? "read/write" : "read-only");
+        kv(2, "Internal", b);
+    }
+#endif
 #else
     snprintf(b, sizeof b, "%u MB, read/write",
              (unsigned)((emmc_sectors() - s_user) >> 11));
@@ -1158,14 +1260,43 @@ static void ui_audio_pump(void)
         bfs_poll();
 }
 
+static void home_stack_sync(void);
+
+/* Active package: the `theme=` id in rechord.cfg (empty = Mono). On the AP30
+ * a theme only recolors: the build has no skin interpreter, a package that
+ * asks for one is rejected, and the big-row home stays (home_stack_sync). */
+static void theme_saved_apply(void)
+{
+    const char *theme_id = settings_screen_get()->theme;
+
+    if (theme_pkg_boot(RECHORD_THEMES_DIR, theme_id, "mono") != 0 ||
+        (theme_id[0] != '\0' && strcmp(theme_pkg_active_id(), theme_id) != 0))
+        log_printf("theme: cfg id '%s' rejected", theme_id);
+}
+
 static void usb_session(void)
 {
 #ifdef BOARD_AP30
     /* AP30: the card is the only volume; the PC gets it read/write. */
+#if AP_ISD_PROBE
+    /* Second unit: the internal user volume, MBR first, as the PC expects. */
+    const usb_lun_t luns[2] = {
+        { sd_read, sd_write, 0, sd_sectors() },
+#if AP_ISD_PROBE >= 2
+        { isd_read, isd_write, s_isd_mbr, s_isd_n - s_isd_mbr },
+#else
+        { isd_read, NULL, s_isd_mbr, s_isd_n - s_isd_mbr },   /* write-protected */
+#endif
+    };
+/* No card: the internal volume is the only unit. */
+#define USB_LUNS ((sd_sectors() != 0) + (s_isd_mbr != 0))
+#define USB_LUN0 (luns + (sd_sectors() == 0))
+#else
     const usb_lun_t luns[1] = {
         { sd_read, sd_write, 0, sd_sectors() },
     };
 #define USB_LUNS 1
+#endif
 #else
     const usb_lun_t luns[2] = {
         { emmc_read, emmc_write, s_user, emmc_sectors() - s_user },
@@ -1175,6 +1306,9 @@ static void usb_session(void)
 #endif
     uint32_t rd = 0, wr = 0;
     int r;
+#ifdef BOARD_AP30
+    int was_apx;
+#endif
 
     usb_power_reset();
     /* An open library list holds the shared scratch region, and MSC needs it
@@ -1190,15 +1324,39 @@ static void usb_session(void)
     s_usb_rd = &rd;              /* live Activity row (usb_power_step) */
     s_usb_wr = &wr;
     s_pump_block = 1;            /* the PC owns the card now */
-    r = usb_msc_run(luns, USB_LUNS, usb_power_step, &rd, &wr);
+#ifndef USB_LUN0
+#define USB_LUN0 luns
+#endif
+    r = usb_msc_run(USB_LUN0, USB_LUNS, usb_power_step, &rd, &wr);
     s_pump_block = 0;
     s_usb_rd = s_usb_wr = 0;
 #ifdef BOARD_AP30
+#if AP_ISD_PROBE
+    /* Before sd_probe(), which writes to "/Internal": the PC may have written
+     * to the internal volume, so nothing may use its old FAT state. The part stays
+     * initialised (a second init is not needed and was never tested): only
+     * read its FAT again. */
+    if (s_isd_mbr) {
+        int m = isd_mount();
+
+        log_printf("isd: remount %d %s", m, fs_target_name(0));
+    }
+#endif
     sd_probe();                  /* host may have written: re-read the FAT */
+    was_apx = apx_ok();
 #else
     fs_target_mount(0, "Internal", emmc_read, s_user);   /* host may have written */
 #endif
     crash_arm();                 /* the PC may have moved or removed CRASH */
+#ifdef BOARD_AP30
+    /* The PC just copied a matching aerogel.apx: the saved theme could not
+     * be read at boot (its reader lives there), so apply it now. */
+    if (!was_apx && apx_ok()) {
+        theme_saved_apply();
+        home_stack_sync();
+        ui_invalidate_all();
+    }
+#endif
     snprintf(s_usb, sizeof s_usb, "x%d r%uM w%uM", r, (unsigned)(rd >> 11), (unsigned)(wr >> 11));
     /* Session forensics: how it ended and which SCSI opcode/LUN was last on
      * the wire. When a host-side tool misbehaves (Nautilus freezing on
@@ -1549,7 +1707,7 @@ static void usb_choice_open(void)
  * just one, so the user does not have to pick it first; "/" (the volume
  * list) when there are several or none. AP30 has the SD card and nothing
  * else (the player needs it), so it starts there without asking. */
-#ifdef BOARD_AP30
+#if defined(BOARD_AP30) && !AP_ISD_PROBE
 static const char *files_root(void)
 {
     return "/SD";
@@ -1895,7 +2053,11 @@ static void usb_console_run(void)
 static void usb_storage_run(void)
 {
 #ifdef BOARD_AP30
+#if AP_ISD_PROBE
+    if (!sd_sectors() && !s_isd_mbr) {
+#else
     if (!sd_sectors()) {      /* AP30: the card is the storage */
+#endif
         screen("USB storage");
         line(1, "insert an SD card");
 #else
@@ -1994,6 +2156,24 @@ static void lr_toggle(void)
     settings_screen_set_lr_page(!settings_screen_get()->lr_page);
 }
 
+/* Home layout: the icon grid (when the theme ships icons) or the rows. */
+static void home_icons_sync(void);
+
+static const char *home_text(void)
+{
+    if (settings_screen_get()->home_list)
+        return "List";
+    if (!apx_ok())                   /* the grid lives in aerogel.apx */
+        return "Grid (needs files)";
+    return home_ap30_is_grid() ? "Grid" : "Grid (no icons)";   /* e.g. Mono */
+}
+
+static void home_toggle(void)
+{
+    settings_screen_set_home_list(!settings_screen_get()->home_list);
+    home_icons_sync();
+}
+
 static void datetime_open(void)
 {
     if (!apx_ok()) {                 /* the screen lives in aerogel.apx */
@@ -2011,6 +2191,7 @@ static const menu_item_t k_sys_items[] = {
     { "Sort files",    sort_text,   sort_toggle },
     { "Battery",       batt_text,   batt_cycle },
     { "Left/Right",    lr_text,     lr_toggle },
+    { "Home",          home_text,   home_toggle },
     { "Date & time",   NULL,        datetime_open },
 #endif
 #if AP_DEBUG_TOOLS
@@ -2174,6 +2355,28 @@ static const menu_model_t k_root = { ROOT_TITLE, k_root_items,
  * is always the root, and the skin home is inserted above it only while the
  * package declares home=skin. Called at boot and after a live theme change;
  * Settings (the top screen) is never disturbed. */
+#ifdef BOARD_AP30
+/* A theme that ships icons.bin gets the grid home; any other keeps the rows.
+ * The grid code is in aerogel.apx, so no .apx means no grid. */
+static void home_icons_sync(void)
+{
+    char path[96];
+    int n = -1;
+
+    if (apx_ok() && !settings_screen_get()->home_list) {
+        snprintf(path, sizeof path, RECHORD_THEMES_DIR "/%s/icons.bin",
+                 theme_pkg_active_id());
+        n = fs_load_file(path, g_home_icons, HOME_ICONS_BYTES + 1);
+    }
+    home_ap30_set_icons(home_icons_valid(g_home_icons, n) ? g_home_icons : 0);
+}
+
+static void open_bluetooth(void)   /* grid tile; the grid implies apx_ok() */
+{
+    ui_push_screen(&bluetooth_screen);
+}
+#endif
+
 static void home_stack_sync(void)
 {
     int want = (theme_layout()->home == THEME_HOME_SKIN);
@@ -2183,6 +2386,7 @@ static void home_stack_sync(void)
      * home, and gives way to one that does. */
     int ap30_found = -1;
 
+    home_icons_sync();
     for (i = 0; i < ui_stack_depth(); i++)
         if (ui_stack_at(i) == &home_ap30_screen) {
             ap30_found = i;
@@ -2562,21 +2766,10 @@ void ap_ui_loop(void)
      * provider must be installed BEFORE the package is applied, otherwise the
      * theme would boot with its defaults instead of the saved choices. */
     settings_screen_theme_options_init();
-    {
 #ifdef BOARD_AP30
-        /* One look on the AP30: the built-in theme and the big-row home. A
-         * theme id left in rechord.cfg by an older build is ignored, so the
-         * home (and the short More list under it) is always there. */
-        const char *theme_id = "";
-#else
-        const char *theme_id = settings_screen_get()->theme;
+    (void)apx_load();        /* the package reader runs from aerogel.apx */
 #endif
-
-        if (theme_pkg_boot(RECHORD_THEMES_DIR, theme_id, "mono") != 0 ||
-            (theme_id[0] != '\0' &&
-             strcmp(theme_pkg_active_id(), theme_id) != 0))
-            log_printf("theme: cfg id '%s' rejected", theme_id);
-    }
+    theme_saved_apply();
     crash_boot(RC_BUILD);    /* report a fault from the last session */
     log_printf("boot: %s theme '%s' home %d nav %d skin v%d '%s'", RC_BUILD,
                theme_pkg_active_id(), theme_layout()->home,
@@ -2642,7 +2835,7 @@ void ap_ui_loop(void)
     {
         static const home_ap30_actions_t act = {
             open_player, open_library, open_files, open_settings, open_games,
-            vol_status,
+            open_bluetooth, vol_status,
         };
 
         home_ap30_set_actions(&act);
@@ -2751,7 +2944,10 @@ void ap_ui_loop(void)
         log_printf("sd: reinit %u err %d %s", s_sd_reinits, sd_last_err,
                    sd_sectors() ? "ok" : "lost");
     }
+    /* Not while a track plays: a failing card init blocks this loop for
+     * seconds, which starves the audio (music from the other volume cut out). */
     if (s_sd_in == 1 && sd_sectors() == 0u && s_sd_tries < SD_RETRIES &&
+            player_get_state() != PLAYER_PLAYING &&
             (unsigned)(now - s_sd_retry_ms) >= SD_RETRY_MS) {
             s_sd_tries++;
             s_sd_retry_ms = now;
@@ -2852,6 +3048,7 @@ void ap_ui_loop(void)
                       top == &x_kb_screen;
 #ifdef BOARD_AP30
             if (top == &datetime_screen || top == &alpha_screen ||
+                (top == &home_ap30_screen && home_ap30_is_grid()) ||
                 (settings_screen_get()->lr_page &&
                  (top == &browser_screen || top == &library_cat_screen)))
                 raw = 1;
@@ -3117,6 +3314,8 @@ void ap_ui_loop(void)
             }
         }
 
+        fsort_hold = player_get_state() == PLAYER_PLAYING;
+
         /* Persist the RAM log without waiting for the USB cable (see the flush
          * policy above): only when there is something new, and eagerly before
          * the ring starts dropping lines. An idle player writes nothing. */
@@ -3264,7 +3463,38 @@ void ap_ui_loop(void)
                                        player_get_state() == PLAYER_PAUSED))
             s_art_dirty = 1;
 #endif
-        if (s_art_dirty && !s_screen_off) {
+        /* A cover can take seconds to decode and this loop draws nothing
+         * meanwhile: let Now Playing show the new track first (it syncs at
+         * 10 Hz), then look the cover up. */
+        if (s_art_dirty == 1 && !s_screen_off) {
+#ifdef BOARD_AP30
+            /* Another folder = another album: drop the old cover now, so it
+             * is not shown next to the new title while the new one decodes.
+             * Same folder: keep it (no flicker between an album's tracks). */
+            track_info_t ti;
+            unsigned h = 5381u;
+
+            if (player_get_track(&ti) == PLAYER_OK) {
+                const char *p, *e = ti.path;
+
+                for (p = ti.path; *p != '\0'; p++)
+                    if (*p == '/')
+                        e = p;
+                for (p = ti.path; p < e; p++)
+                    h = h * 33u + (unsigned char)*p;
+            }
+            if (h != s_art_dir) {
+                s_art_dir = h;
+                art_embed_clear();
+                ui_invalidate_all();
+                player_screen_art_invalidate();
+            }
+#endif
+            s_art_dirty = 2;
+            s_art_ms = ap_ms();
+        }
+        if (s_art_dirty == 2 && !s_screen_off &&
+                (unsigned)(ap_ms() - s_art_ms) >= ART_DEFER_MS) {
             track_info_t ti;
 
             unsigned t0 = ap_ms();
@@ -3272,9 +3502,13 @@ void ap_ui_loop(void)
             s_art_dirty = 0;
 #ifdef BOARD_AP30
             /* AP30: only the track's own embedded cover; none = no art. */
+            s_art_abort = 0;
+            art_embed_abort = art_key_down;
             if (player_get_track(&ti) != PLAYER_OK ||
                 art_embed_load(ti.path) != 0)
                 art_embed_clear();
+            if (s_art_abort)
+                s_art_dirty = 1;      /* cut short by a key: try again */
 #else
             if (player_get_track(&ti) == PLAYER_OK)
                 (void)art_pack_set_track(ti.path);

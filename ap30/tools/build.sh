@@ -57,6 +57,28 @@ PYEOF
 stamp "$OUT/aerogel.apx" 0x58504141 apx_expect_crc
 stamp "$OUT/sort.ovl" 0x54524F53 fsort_expect_crc
 
+# AP_BCORE_SD=1: the Core B decoder image goes to the card as bbcore.bin; its
+# length and CRC go into the main image (drivers/core_b.c).
+# No grep -q: it exits at the match, nm dies of SIGPIPE and pipefail fails the test.
+if arm-none-eabi-nm "$OUT/rechord_ap.elf" | grep ' bcore_expect_crc$' >/dev/null; then
+    cp "$OUT/bbcore/bb_core.bin" "$OUT/bbcore.bin"
+    "$PY" - "$OUT/bbcore.bin" "$OUT/aerogel_ap30.bin" \
+        $(arm-none-eabi-nm "$OUT/rechord_ap.elf" | awk '$3 == "bcore_expect_len" || $3 == "bcore_expect_crc" {print $3 "=" $1}') <<'PYEOF'
+import struct, sys, zlib
+core, img = sys.argv[1], sys.argv[2]
+sym = dict(a.split('=') for a in sys.argv[3:])
+a = open(core, 'rb').read()
+assert len(a) % 4 == 0 and 0 < len(a) <= 128 * 1024, 'bbcore.bin size'
+b = bytearray(open(img, 'rb').read())
+for name, val in (('bcore_expect_len', len(a)), ('bcore_expect_crc', zlib.crc32(a) & 0xFFFFFFFF)):
+    off = int(sym[name], 16) - 0x03050000
+    assert 0 <= off <= len(b) - 4 and struct.unpack_from('<I', b, off)[0] == 0, name
+    struct.pack_into('<I', b, off, val)
+open(img, 'wb').write(b)
+print('bbcore.bin: %d bytes, crc %08x' % (len(a), zlib.crc32(a) & 0xFFFFFFFF))
+PYEOF
+fi
+
 size=$(wc -c < "$OUT/aerogel_ap30.bin")
 if [ "$size" -gt $((0x38000)) ]; then
     echo "aerogel_ap30.bin is $size bytes: larger than the 0x38000 code window" >&2

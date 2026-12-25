@@ -123,19 +123,23 @@ The installer then:
    recovery mode.
 3. Press **Power**. Aerogel boots.
 
-## Step 7: SD card (required)
+## Step 7: Aerogel's files (required)
 
 The installer runs this straight after flashing and does not finish until the
-card is done. Restart the player, plug it in and choose **USB storage** on it
-(or put the card in a card reader), press Enter and pick the card. It copies
+files are copied. Restart the player, plug it in and choose **USB storage** on it
+(or put the card in a card reader), press Enter and pick the card. With no SD
+card, type **I** and Enter (Windows installer): the files go to the player's
+internal storage, which is formatted once with 32 KB clusters (it asks first;
+this erases what is on it), and Aerogel then starts without a card. It copies
 `/.rechord/aerogel.apx` (Library, playlists, Quick settings and games run from
 it), `/.rechord/codecs/` (the ALAC, AAC, Vorbis, Opus and MP3 decoders and the
 Game Boy player) and `/.rechord/FONT12.BIN` (the CJK font), and creates
 `Music`, `Playlists` and `Games` folders.
 
-`aerogel.apx` must come from the same release as the firmware. A missing or
-mismatched one makes Library, playlists, Quick settings and games show
-"Needs the SD card files"; **3. Set up the SD card** fixes it.
+`aerogel.apx` and `bbcore.bin` (the audio decoder core) must come from the same
+release as the firmware. A missing or mismatched one shows "Aerogel files
+missing" or "Needs Aerogel files"; **3. Set up the SD card** or **7. Set up
+the internal storage** fixes it.
 
 Then copy your music over USB storage; the library updates by itself when
 you unplug. (After copying with a card reader: **Settings → System → Update

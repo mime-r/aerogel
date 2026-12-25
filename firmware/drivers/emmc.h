@@ -25,6 +25,18 @@ int emmc_layout(uint32_t *user_start);
 /* Firmware area (IDB system size; 0 before emmc_layout() succeeded), two
  * slots of emmc_fw_sectors()/2. Writes are bounded to the area; -30 else. */
 #define EMMC_FW_BASE 0x2000u
+
+#if AP_ISD_PROBE
+/* AP30 internal SD NAND, read-only test (emmc_rknanoc.c). 0 = ok. */
+int isd_init(uint32_t *sectors);
+int isd_read(uint32_t lba, uint32_t count, void *buf);
+#if AP_ISD_PROBE >= 2
+/* Writes: refused until isd_allow_writes(first user-volume sector) accepts. */
+int isd_allow_writes(uint32_t first);
+int isd_write(uint32_t lba, uint32_t count, const void *buf);
+int isd_panic_write(uint32_t lba, uint32_t count, const void *buf);
+#endif
+#endif
 uint32_t emmc_fw_sectors(void);
 int emmc_fw_write(uint32_t rel, uint32_t count, const void *buf);
 

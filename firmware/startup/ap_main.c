@@ -85,8 +85,15 @@ uint32_t Main(void)
 
     /* BRNOMT-68 phase 1: start Core B with our heartbeat image. Failure is
      * non-blocking (the AP keeps running; audio is unchanged). */
+#if AP_BCORE_SD
+    /* The decoder image is on the card, which is not mounted yet: the first
+     * playback starts the core (ipc_b_target.c b_ensure_core). */
+    b_rc = 0;
+    ap_boot_step(4, "Core B", "on demand", 100);
+#else
     b_rc = ap_core_b_start();
     ap_boot_step(4, "Core B", b_rc == 0 ? "ready" : "no", 100);
+#endif
 
 #if AP_MEM_PROBE || AP_MEM_OVERLAY
     panel_io_delay_ms(2000);   /* keep the probe/overlay row readable */

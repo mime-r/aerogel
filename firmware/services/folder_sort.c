@@ -253,6 +253,8 @@ static int file_ready(uint8_t *buf, uint32_t cap)
 
     if (fs_size_file(FSORT_PATH, &size) == FS_OK && size == FSORT_FILE)
         return 0;
+    if (fsort_hold)
+        return FS_ERR_IO;                /* not now: see fsort_hold */
     if (fs_ensure_file(FSORT_PATH, 0u, 0) != FS_OK ||
         fs_truncate(FSORT_PATH) != FS_OK)
         return FS_ERR_IO;

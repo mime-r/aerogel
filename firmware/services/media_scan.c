@@ -512,7 +512,15 @@ static int scan_run(media_scan_progress_t progress, int want_incremental)
 #ifdef BOARD_AP30
     /* AP30: "Internal" is an alias of the SD volume; walking both indexed
      * every song twice. */
+#if AP_ISD_PROBE >= 3
+    r = FS_OK;                          /* the internal volume, by its name */
+    if (fs_target_name(0)[0])
+        r = walk_volume(fs_target_name(0), stack);
+    if (r == FS_OK && fs_target_name(1)[0])
+        r = walk_volume("SD", stack);
+#else
     r = walk_volume("SD", stack);
+#endif
 #else
     r = walk_volume("Internal", stack);
     if (r == FS_OK)

@@ -113,6 +113,13 @@ int main(void)
     (void)mkdir(".work/SD/Mix/Beta", 0777);
     put("/SD/Mix/1 one.flac");
 
+    /* Audio playing: the folder is still sorted, but SORT.IDX (a 295 KB
+     * fill that blocks the UI and underruns the audio) is not created. */
+    fsort_hold = 1;
+    check_sorted("/SD/Mix", 4);
+    CHECK(fs_size_file(FSORT_PATH, &size) != FS_OK || size == 0);
+    fsort_hold = 0;
+
     /* First open sorts and stores; pages of 4 cover the page boundaries. */
     check_sorted("/SD/Mix", 4);
     CHECK(fs_size_file(FSORT_PATH, &size) == FS_OK);

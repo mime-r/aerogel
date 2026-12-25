@@ -203,6 +203,11 @@ int fs_target_multi_failed(int idx)
            s_vol[idx].no_multi;
 }
 
+const char *fs_target_name(int idx)
+{
+    return idx >= 0 && idx < FS_VOLUMES && s_vol[idx].type ? s_vol[idx].name : "";
+}
+
 const char *fs_target_type(int idx)
 {
     if (idx < 0 || idx >= FS_VOLUMES)
@@ -914,28 +919,38 @@ static uint32_t fat_raw(const vol_t *v, uint32_t c)
 }
 
 /* Free cluster, or 0 when the volume is full. FAT32's FSInfo holds a hint
- * that Linux keeps valid; FAT16 has no FSInfo and a small FAT to scan. */
+ * that Linux keeps valid; FAT16 has no FSInfo and a small FAT to scan. After
+ * the first allocation of a mount the scan goes on after the cluster handed
+ * out last (alloc_hint, 0 after the mount): FSInfo's hint only moves once a
+ * file is complete, and restarting there for every cluster made a big file
+ * on small clusters quadratic (ARTCACHE on 512-byte clusters: 188,000 reads). */
 static uint32_t alloc_clus(const vol_t *v)
 {
-    uint32_t c, start = 2u;
+    uint32_t c, start = v->alloc_hint;
 
-    if (v->type == T_FAT32 && v->fsi != 0u &&
-        v->rd(v->base + v->fsi, 1u, s_sec) == 0) {
-        const uint8_t *b = (const uint8_t *)s_sec;
-        uint32_t hint = le32(b + 0x1EC);
+    if (start < 2u || start >= v->nclus + 2u) {
+        start = 2u;
+        if (v->type == T_FAT32 && v->fsi != 0u &&
+            v->rd(v->base + v->fsi, 1u, s_sec) == 0) {
+            const uint8_t *b = (const uint8_t *)s_sec;
+            uint32_t hint = le32(b + 0x1EC);
 
-        s_sec_vol = 0;
-        if (le32(b) == 0x41615252u && le32(b + 0x1E4) == 0x61417272u &&
-            hint >= 2u && hint < v->nclus + 2u)
-            start = hint;
+            s_sec_vol = 0;
+            if (le32(b) == 0x41615252u && le32(b + 0x1E4) == 0x61417272u &&
+                hint >= 2u && hint < v->nclus + 2u)
+                start = hint;
+        }
     }
     for (c = start; c < v->nclus + 2u; c++)
         if (fat_raw(v, c) == 0u)
-            return c;
+            goto got;
     for (c = 2u; c < start; c++)
         if (fat_raw(v, c) == 0u)
-            return c;
+            goto got;
     return 0u;
+got:
+    ((vol_t *)v)->alloc_hint = c + 1u;
+    return c;
 }
 
 /* FSInfo bookkeeping after taking `n` clusters from `first`. The free count

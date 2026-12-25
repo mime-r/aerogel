@@ -21,7 +21,15 @@
 #endif
 
 /* 4-byte aligned: the card reads/writes it in whole sectors (ARTCACHE). */
+#ifdef BOARD_AP30
+/* 25 KB out of the main RAM, which the larger framebuffer needs: this lives
+ * in the RAM above the code window (firmware_ap30.ld RAM_HI). Not zeroed at
+ * reset; s_ok says when it holds a picture. */
+static uint16_t s_img[ART_EMBED_SIDE * ART_EMBED_SIDE]
+    __attribute__((aligned(4), section(".ram_hi")));
+#else
 static uint16_t s_img[ART_EMBED_SIDE * ART_EMBED_SIDE] __attribute__((aligned(4)));
+#endif
 static int s_ok;
 
 typedef struct {
@@ -30,6 +38,8 @@ typedef struct {
     uint32_t left;               /* picture bytes still to hand out */
 } src_t;
 
+int (*art_embed_abort)(void);
+
 static int pic_read(void *user, uint8_t *buf, int n)
 {
     src_t *s = (src_t *)user;
@@ -37,7 +47,7 @@ static int pic_read(void *user, uint8_t *buf, int n)
     uint32_t head = s->pos & 511u;
     long got;
 
-    if (s->left == 0u)
+    if (s->left == 0u || (art_embed_abort != 0 && art_embed_abort()))
         return 0;
     if (head != 0u && want > 512u - head)
         want = 512u - head;      /* align once: the rest is multi-block */

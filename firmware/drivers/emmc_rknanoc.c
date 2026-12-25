@@ -603,6 +603,187 @@ uint32_t sd_sectors(void) { return s_sd_sectors; }
 int sd_is_hc(void)        { return s_sd_hc; }
 int sd_bus_width(void)    { return s_sd_4bit ? 4 : 1; }
 
+#if AP_ISD_PROBE
+/* ---- AP30 internal SD NAND: read-only bring-up test ----------------------
+ * The part speaks SD 2.0 on the EMMC host (docs/ap30/Hardware.md). Same
+ * sequence as sd_try_init() on instance 0, with the EMMC clocks and pinmux
+ * of emmc_init(). 1-bit bus, 24 MHz, no write command is ever sent. */
+static int s_isd_hc;
+static uint32_t s_isd_sectors, s_isd_rca, s_isd_fifo = 16u;
+
+int isd_init(uint32_t *sectors)
+{
+    uint32_t i, rca = 0, n;
+    int v2 = 1;
+
+    *sectors = s_isd_sectors = s_isd_rca = 0;
+    select_mmc(0);
+    clk_gate(0x19, 1);
+    clk_gate(0x6C, 1);
+    clk_reset(0x11, 0);
+    CRU[0x30 / 4] = 0x9F009F00u;
+    GRF[0] = 0xFFFF5555u;                   /* EMMC pinmux */
+    GRF[1] = 0x003F0015u;
+    GRF[9] = 0x00C00040u;
+    delay_us(10);
+
+    MMC[CTRL] = 7u;
+    if (wait_clear(CTRL, 7u, 1000))
+        return -20;
+    i = (MMC[FIFOTH] & 0x0FFFFFFFu) >> 16;  /* reset RX watermark = depth-1 */
+    s_isd_fifo = (i - 7u < 9u) ? i + 1u : 16u;   /* never above the 16 the card path uses */
+    MMC[FIFOTH] = 0x300F0010u;
+    MMC[CTYPE] = 0;
+    MMC[CLKSRC] = 0;
+    MMC[TMOUT] = 0xFFFFFF40u;
+    MMC[RINTSTS] = 0xFFFFFFFFu;
+    MMC[INTMASK] = 0;
+    MMC[PWREN] = 1;
+    if (set_clock(400))
+        return -2;
+    delay_us(1000);
+
+    send_cmd(0, 0, F_INIT, 0);
+    delay_us(100);
+    if (send_cmd(8, 0x1AAu, F_RESP | F_CRC, 0) == 0) {
+        if ((MMC[RESP0] & 0xFFFu) != 0x1AAu)
+            return -3;
+    } else {
+        v2 = 0;
+    }
+    for (i = 0; ; i++) {
+        if (send_cmd(55, 0, F_RESP | F_CRC, 0))
+            return -5;
+        if (send_cmd(41, v2 ? 0x40FF8000u : 0x00FF8000u, F_RESP, 0) == 0 &&
+            (MMC[RESP0] & 0x80000000u))
+            break;
+        if (i == 100u)
+            return -6;
+        delay_us(10000);
+    }
+    s_isd_hc = v2 && (MMC[RESP0] & 0x40000000u);
+    if (send_cmd(2, 0, F_RESP | F_LONG | F_CRC, 0))
+        return -7;
+    for (i = 0; i < 3u && !rca; i++) {
+        if (send_cmd(3, 0, F_RESP | F_CRC, 0))
+            return -8;
+        rca = MMC[RESP0] >> 16;
+    }
+    if (!rca)
+        return -9;
+    if (send_cmd(9, rca << 16, F_RESP | F_LONG | F_CRC, 0))
+        return -10;
+    if (MMC[RESP0 + 3] >> 30 == 0) {            /* CSD 1.0 (SDSC) */
+        uint32_t c_size = ((MMC[RESP0 + 2] & 0x3FFu) << 2 | MMC[RESP0 + 1] >> 30) + 1u;
+        uint32_t mult = (MMC[RESP0 + 1] >> 15) & 7u, bl = (MMC[RESP0 + 2] >> 16) & 15u;
+
+        n = (uint32_t)(((uint64_t)c_size << (mult + 2u) << bl) >> 9);
+    } else {
+        n = ((MMC[RESP0 + 2] & 0x3Fu) << 16 | MMC[RESP0 + 1] >> 16) + 1u;
+        n = n >> 22 ? 0xFFFFFFFFu : n << 10;
+    }
+    if (n == 0u)
+        return -11;
+    if (set_clock(24000))
+        return -12;
+    if (send_cmd(7, rca << 16, F_RESP | F_CRC, 1))
+        return -13;
+    if (!s_isd_hc && send_cmd(16, 512, F_RESP | F_CRC, 0))
+        return -14;
+    clk_gate(0x6C, 0);
+    s_isd_rca = rca;
+    *sectors = s_isd_sectors = n;
+    return 0;
+}
+
+/* Physical sectors, bounded by the size isd_init() read from the part. */
+int isd_read(uint32_t lba, uint32_t count, void *buf)
+{
+    if (count == 0u)
+        return 0;
+    if (lba + count < lba || lba + count > s_isd_sectors)
+        return -30;
+    select_mmc(0);
+    return block_read(s_isd_hc ? lba : lba << 9, count, buf);
+}
+
+#if AP_ISD_PROBE >= 2
+/* Writes go to the user volume only. Two independent floors: the MBR sector
+ * the caller found on this unit (isd_allow_writes) and ISD_WRITE_MIN, the
+ * lowest user-volume start of any known unit. Everything below holds the
+ * boot loader (recovery mode), the firmware slots and the stock reserved
+ * partition. */
+#define ISD_WRITE_MIN 0x84000u
+static uint32_t s_isd_floor;            /* 0 = writes refused */
+
+int isd_allow_writes(uint32_t first)
+{
+    s_isd_floor = (first >= ISD_WRITE_MIN && first < s_isd_sectors) ? first : 0u;
+    return s_isd_floor ? 0 : -1;
+}
+
+int isd_write(uint32_t lba, uint32_t count, const void *buf)
+{
+    uint32_t arg, i;
+    int ret, r;
+
+    if (count == 0u)
+        return 0;
+    if (!s_isd_floor || lba < s_isd_floor || lba < ISD_WRITE_MIN ||
+        lba + count < lba || lba + count > s_isd_sectors)
+        return -30;
+    select_mmc(0);
+    clk_gate(0x6C, 1);
+    s_fifo_words = s_isd_fifo;
+    arg = s_isd_hc ? lba : lba << 9;
+    if (count == 1u) {
+        ret = xfer_data(24, arg, (uint32_t *)buf, 512, 1);
+    } else {
+        ret = xfer_data(25, arg, (uint32_t *)buf, count << 9, 1);
+        r = send_cmd(12, 0, F_RESP | F_CRC | F_STOP, 1);
+        if (!ret)
+            ret = r;
+    }
+    s_fifo_words = 16u;
+    for (i = 0; ; i++) {                    /* programming done: TRAN, ready */
+        uint32_t st;
+
+        if (send_cmd(13, s_isd_rca << 16, F_RESP | F_CRC, 0)) {
+            if (!ret)
+                ret = -31;
+            break;
+        }
+        st = MMC[RESP0];
+        if ((st & 0x100u) && ((st >> 9) & 0xFu) == 4u)
+            break;
+        if (i == 500000u) {
+            if (!ret)
+                ret = -32;
+            break;
+        }
+        delay_us(10);
+    }
+    clk_gate(0x6C, 0);
+    return ret;
+}
+
+/* Fault path for a crash record that lives on the internal volume: the same
+ * controller recovery as emmc_panic_write(), then the floor-checked write. */
+int isd_panic_write(uint32_t lba, uint32_t count, const void *buf)
+{
+    select_mmc(0);
+    clk_gate(0x19, 1);
+    clk_gate(0x6C, 1);
+    MMC[CTRL] = 3u;
+    (void)wait_clear(CTRL, 3u, 5000);
+    MMC[RINTSTS] = 0xFFFFFFFFu;
+    (void)update_clock();
+    (void)send_cmd(12, 0, F_RESP | F_CRC | F_STOP, 1);
+    return isd_write(lba, count, buf);
+}
+#endif
+#endif
+
 /* Diagnostics: the last failed SD block transfer (code, LBA, 'r'/'w'). */
 int sd_last_err;
 uint32_t sd_last_lba;

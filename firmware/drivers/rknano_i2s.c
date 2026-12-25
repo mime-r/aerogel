@@ -475,10 +475,19 @@ void rknano_i2s_hold(int held)
         rknano_i2s_kick();
 }
 
+static volatile unsigned s_tx_underruns;
+
+unsigned rknano_i2s_underruns(void)
+{
+    return s_tx_underruns;
+}
+
 void rknano_i2s_tx_isr(void)
 {
-    if (I2S_INTSR & INTSR_TX_UR_ACT)
+    if (I2S_INTSR & INTSR_TX_UR_ACT) {
+        s_tx_underruns++;
         I2S_INTCR |= INTCR_TX_UR_CLR;    /* clear underrun (SDK I2sIntIsr)  */
+    }
 
     if (s_pull == 0 || s_feed_hold) {
         I2S_INTCR &= ~INTCR_TX_EMPTY;

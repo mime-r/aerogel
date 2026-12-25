@@ -139,13 +139,14 @@ static void playlist_draw(void)
     display_clear(THEME_COLOR_BG);
     display_fill_rect(0, 0, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_TITLE_BG);
-    display_draw_text(THEME_PAD, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
+    display_draw_text(THEME_TITLE_X("Playlist"),
+                      THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                       "Playlist", THEME_COLOR_ACCENT, THEME_COLOR_TITLE_BG);
     display_fill_rect(0, THEME_TITLE_H - 1, DISPLAY_W - 1, THEME_TITLE_H - 1,
                       THEME_COLOR_FG);
 
     snprintf(footer, sizeof footer, "%d / %d", p >= 0 ? p + 1 : 0, n);
-    tx = DISPLAY_W - THEME_PAD - THEME_TEXT_W(font_cells(footer));
+    tx = DISPLAY_W - THEME_TITLE_INSET - THEME_TEXT_W(font_cells(footer));
     if (tx > THEME_PAD)
         display_draw_text(tx, THEME_TITLE_TEXT_Y + THEME_TEXT_YOFF,
                           footer, THEME_COLOR_DIM, THEME_COLOR_TITLE_BG);

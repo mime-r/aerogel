@@ -20,7 +20,15 @@ static unsigned s_owner;
 static unsigned char s_buf[WORKBUF_BYTES]
     __attribute__((aligned(8), section(".workbuf")));
 #elif defined(BOARD_AP30) && defined(RECHORD_AP_METADATA_ONLY)
+#if defined(BOARD_AP30) && defined(RECHORD_AP_METADATA_ONLY)
+/* 16 KB out of the main RAM: in the RAM above the code window, next to the
+ * cover buffer (firmware_ap30.ld RAM_HI). Not zeroed at reset; every owner
+ * writes its part before reading it. */
+unsigned char workbuf_region[WORKBUF_BYTES]
+    __attribute__((aligned(8), section(".ram_hi")));
+#else
 unsigned char workbuf_region[WORKBUF_BYTES] __attribute__((aligned(8)));
+#endif
 #define s_buf workbuf_region          /* jpeg_small.c addresses the top half */
 #else
 static unsigned char s_buf[WORKBUF_BYTES] __attribute__((aligned(8)));

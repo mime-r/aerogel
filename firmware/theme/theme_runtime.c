@@ -22,7 +22,11 @@
 #include <dirent.h>
 #endif
 
-static char s_text[THEME_PKG_TEXT_MAX];
+static char s_text[THEME_PKG_TEXT_MAX]
+#if defined(BOARD_AP30) && defined(RECHORD_AP_METADATA_ONLY)
+    __attribute__((section(".ram_hi")))   /* written before it is read */
+#endif
+    ;
 static char s_active[THEME_PKG_ID_MAX];
 
 /* ---- small helpers ------------------------------------------------------ */
@@ -137,6 +141,16 @@ static void add_info(theme_pkg_info_t *out, int *n, int max,
     (*n)++;
 }
 
+/* AP30: the package reader (theme.cfg parsers, scan callback, pkg_apply) is
+ * SD-resident code. Without a valid aerogel.apx no package can be read, so
+ * the two entry points fail and the built-in theme stays. */
+#ifdef BOARD_AP30
+extern unsigned char g_apx_ok;        /* startup/apx.c */
+#define PKG_READER_OK() (g_apx_ok != 0)
+#else
+#define PKG_READER_OK() 1
+#endif
+
 /* ---- enumeration -------------------------------------------------------- */
 
 #ifdef RECHORD_AP_BUILD
@@ -164,7 +178,7 @@ int theme_pkg_scan(const char *root, theme_pkg_info_t *out, int max)
 {
     int r;
 
-    if (root == 0 || out == 0 || max <= 0)
+    if (root == 0 || out == 0 || max <= 0 || !PKG_READER_OK())
         return -1;
     s_scan_root = root;
     s_scan_out = out;
@@ -237,7 +251,9 @@ static void apply_options(const char *id, theme_layout_t *layout)
     theme_opts_apply(vals, (int)(sizeof vals / sizeof vals[0]));
 }
 
-int theme_pkg_apply(const char *root, const char *id)
+/* The body of theme_pkg_apply(). On the AP30 it and every parser under it
+ * run from aerogel.apx (firmware_ap30.ld), hence the separate function. */
+static __attribute__((noinline)) int pkg_apply(const char *root, const char *id)
 {
     char path[256];
     theme_t t;
@@ -262,8 +278,11 @@ int theme_pkg_apply(const char *root, const char *id)
         return -1;
     /* Assets are part of the package: a declared-but-unreadable bitmap
      * rejects the whole theme instead of leaving a half-themed home. */
+#ifndef BOARD_AP30   /* no skin engine there: nothing draws an asset, and
+                      * skipping the load drops its 1.3 KB cache */
     if (theme_assets_load(root, id, &layout) != 0)
         return -1;
+#endif
     /* The declarative skin is also package data; no theme code exists. */
     if (layout.home == THEME_HOME_SKIN) {
         if (theme_skin_load(root, id, layout.skin) != 0)
@@ -277,6 +296,11 @@ int theme_pkg_apply(const char *root, const char *id)
     apply_options(id, &layout);
     copy_str(s_active, (int)sizeof s_active, id);
     return 0;
+}
+
+int theme_pkg_apply(const char *root, const char *id)
+{
+    return PKG_READER_OK() ? pkg_apply(root, id) : -1;
 }
 
 int theme_pkg_boot(const char *root, const char *id, const char *fallback_id)

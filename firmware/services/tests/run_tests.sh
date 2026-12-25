@@ -49,6 +49,9 @@ $CC $CFLAGS -I.. -I../.. -o .work/test_art_pack test_art_pack.c ../art_pack.c ..
 .work/test_fs
 $CC $CFLAGS -I.. -o .work/test_crash_record test_crash_record.c ../crash_record.c
 .work/test_crash_record
+# fs_target cluster allocation on a factory-format volume (built in memory).
+$CC $CFLAGS -Wno-error=maybe-uninitialized -I.. -o .work/test_fs_alloc test_fs_alloc.c ../fs_target.c
+.work/test_fs_alloc
 # fs_target multi-sector reads on real FAT16/FAT32 images (needs mkfs.fat).
 MKFS=$(command -v mkfs.fat || command -v /usr/sbin/mkfs.fat || true)
 if [ -n "$MKFS" ]; then

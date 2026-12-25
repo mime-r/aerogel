@@ -457,7 +457,7 @@ static void test_quick_screen(void)
     CHECK(mock_display_text_find("Quick settings") >= 0);
     CHECK(mock_display_text_find("Shuffle") >= 0);
     CHECK(mock_display_text_find("Repeat") >= 0);
-    CHECK(mock_display_text_find("Playlist") >= 0);
+    CHECK(mock_display_text_find("Queue") >= 0);      /* the row; the view it opens is still titled Playlist */
 
     CHECK_EQ_INT(settings_screen_get()->shuffle, 0);
     e = ev(KEY_SELECT); ui_handle_event(&e);          /* Shuffle off -> on */

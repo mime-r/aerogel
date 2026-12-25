@@ -197,6 +197,7 @@ void settings_view_defaults(rechord_settings_t *s)
     s->batt_show = 0;       /* battery icon and percentage */
     s->scrobble = 0;        /* no /.scrobbler.log */
     s->clock_bar = 1;       /* time in the title row once the clock is set */
+    s->home_list = 1;       /* rows; the grid is opt-in and needs a theme with icons */
     s->lr_page = 0;         /* D-pad Right opens, Left does nothing, in lists */
 }
 
@@ -323,6 +324,7 @@ static const pair_map_t k_pairs[] = {
     PAIR(scrobble,   "scrobble",   "on",      "off",    0),
     PAIR(clock_bar,  "clock",      "on",      "off",    1),
     PAIR(lr_page,    "lr",         "page",    "open",   0),
+    PAIR(home_list,  "home",       "list",    "grid",   1),
 };
 #define PAIR_COUNT (sizeof k_pairs / sizeof k_pairs[0])
 

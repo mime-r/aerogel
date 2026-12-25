@@ -35,6 +35,7 @@
 
 static uint32_t    s_lba[CRASH_SECTORS];
 static uint8_t     s_nsec;
+static uint8_t     s_on_isd;        /* the record's sectors are internal-volume LBAs */
 static const char *s_build;
 
 #define SCB_CFSR  (*(volatile uint32_t *)0xE000ED28u)
@@ -48,6 +49,11 @@ void crash_arm(void)
 {
     s_nsec = (uint8_t)fs_target_file_sectors(RECHORD_CRASH, s_lba,
                                              CRASH_SECTORS);
+#if defined(BOARD_AP30) && AP_ISD_PROBE >= 3
+    /* Volume 0 is named "Internal" only when the internal volume holds
+     * Aerogel's files (ap_ui.c isd_mount); otherwise the path is the card's. */
+    s_on_isd = fs_target_name(0)[0] == 'I';
+#endif
     /* Same lifecycle as the record: every (re)mount, so a font the PC
      * replaced over USB is picked up at its new sectors. */
     {
@@ -151,8 +157,16 @@ void crash_fault(uint32_t sp, uint32_t pc, uint32_t lr, uint32_t psr)
         (void)log_tail(tail + k, (int)sizeof tail - 400 - k);
     }
     crash_format((char *)buf, sizeof buf, &r, s_build, log_now_ms(), tail);
-    for (i = 0; i < s_nsec; i++)
+    for (i = 0; i < s_nsec; i++) {
+#if defined(BOARD_AP30) && AP_ISD_PROBE >= 3
+        /* Internal-volume LBAs must never go to the card (and back). */
+        if (s_on_isd) {
+            (void)isd_panic_write(s_lba[i], 1u, (const uint8_t *)buf + i * 512u);
+            continue;
+        }
+#endif
         (void)emmc_panic_write(s_lba[i], 1u, (const uint8_t *)buf + i * 512u);
+    }
 
     /* 2. Tell the user instead of freezing. No audio pump from here. */
     display_pump = 0;

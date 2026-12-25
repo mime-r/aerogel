@@ -17,7 +17,12 @@
 
 #define THEME_PKG_ID_MAX   32
 #define THEME_PKG_MAX      16
+#ifdef BOARD_AP30
+/* Color-only packages (no skins) are a few hundred bytes: 3 KiB of .bss back. */
+#define THEME_PKG_TEXT_MAX 1024
+#else
 #define THEME_PKG_TEXT_MAX 4096
+#endif
 
 typedef struct theme_pkg_info {
     char id[THEME_PKG_ID_MAX];      /* directory name                    */

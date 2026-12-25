@@ -246,24 +246,8 @@ int fs_list_dir(const char *path, uint32_t index, fs_dirent_t *out,
 /* Storage-layer defaults (services/settings.h) — the UI's storage<->view
  * adapter seeds the store through this; mocked here so UI tests stay
  * decoupled from the real services sources. */
-void settings_defaults(settings_t *s)
-{
-    if (s == NULL)
-        return;
-    memset(s, 0, sizeof *s);
-    snprintf(s->play, sizeof s->play, "repeat_track");
-    snprintf(s->usb, sizeof s->usb, "ask");
-    snprintf(s->resume, sizeof s->resume, "folder");
-    snprintf(s->strip, sizeof s->strip, "off");
-    snprintf(s->tags, sizeof s->tags, "on");
-    snprintf(s->cpu, sizeof s->cpu, "auto");
-    s->brightness = 8;
-    s->screen_off_min = 30;
-    s->auto_off_min = 5;
-    s->volume = -23;
-    snprintf(s->vol_orient, sizeof s->vol_orient, "normal");
-    snprintf(s->hold_vol, sizeof s->hold_vol, "skip");
-}
+/* settings_defaults(): the real one (services/settings.c, linked for
+ * settings_field()). */
 
 /* ---- mock player (firmware/player API seam for browser/player_screen) ---- */
 
@@ -812,6 +796,7 @@ int ipc_b_ring_window(const volatile int32_t **ring, uint32_t *rd,
 #include "../../services/folder_sort.h"
 
 uint8_t fsort_off;
+uint8_t fsort_hold;
 
 int fsort_list(const char *dir, uint32_t start, fs_dirent_t *out,
                uint16_t *raw, uint32_t max, uint32_t *out_count,
@@ -843,4 +828,58 @@ int fsort_order(const char *dir, void *work, uint32_t bytes, uint32_t *n)
     (void)bytes;
     (void)n;
     return FS_ERR_UNSUPPORTED;
+}
+
+/* AP30-only seams the shared screens reference (the firmware links the real
+ * ones from startup/, apx/ and drivers/font12.c): no .apx, no 12 px font, no
+ * game, and every file counts as audio. */
+#include "drivers/font12.h"
+
+unsigned char g_font12;
+unsigned char g_apx_ok;
+
+/* Never called: g_font12 stays 0 in host tests. */
+int font12_advance(uint32_t cp)
+{
+    (void)cp;
+    return 0;
+}
+
+int font12_skip(uint32_t cp)
+{
+    (void)cp;
+    return 0;
+}
+
+void font12_draw_text(const font_surface_t *dst, int x, int y,
+                      const char *s, uint16_t fg, uint16_t bg)
+{
+    (void)dst;
+    (void)x;
+    (void)y;
+    (void)s;
+    (void)fg;
+    (void)bg;
+}
+
+void apx_missing(void)
+{
+}
+
+int media_scan_is_audio(const char *name)
+{
+    (void)name;
+    return 1;
+}
+
+int x_pl_play_file(const char *path, int start)
+{
+    (void)path;
+    (void)start;
+    return -1;
+}
+
+void game_run(const char *rom)
+{
+    (void)rom;
 }

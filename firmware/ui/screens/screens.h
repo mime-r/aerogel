@@ -193,6 +193,7 @@ void settings_screen_set_scrobble(int on);
 void settings_screen_set_clock_bar(int on);
 void settings_screen_set_files_sort(int on);
 void settings_screen_set_lr_page(int on);
+void settings_screen_set_home_list(int on);
 
 /* Quick settings (MENU button): Shuffle, Repeat, Playlist. The playlist view
  * lists the current queue and SELECT jumps to the chosen track. */
