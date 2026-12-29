@@ -2557,8 +2557,7 @@ void ap_ui_loop(void)
     ap_clock_init();     /* ms clock for the input hold ladder */
     settings_screen_reload();
 #ifdef BOARD_AP30
-    /* Unknown package names and absent settings keep the default palette. */
-    (void)theme_load_named(settings_screen_get()->theme);
+    settings_screen_restore_palette();
     crash_boot(RC_BUILD);
     log_printf("boot: %s palette '%s'", RC_BUILD, theme_get()->name);
 #else

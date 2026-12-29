@@ -263,6 +263,12 @@ void settings_screen_set_theme_applied(void (*cb)(void))
 }
 
 #ifdef BOARD_AP30
+void settings_screen_restore_palette(void)
+{
+    /* Unknown names and absent settings keep the default boot palette. */
+    (void)theme_load_named(s_settings.theme);
+}
+
 /* AP30 keeps the built-in layout and switches only the palette. */
 static void on_select_theme(void)
 {

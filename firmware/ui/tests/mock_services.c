@@ -243,6 +243,7 @@ int fs_list_dir(const char *path, uint32_t index, fs_dirent_t *out,
 }
 
 
+#ifndef UI_TEST_REAL_SETTINGS
 /* Storage-layer defaults (services/settings.h) — the UI's storage<->view
  * adapter seeds the store through this; mocked here so UI tests stay
  * decoupled from the real services sources. */
@@ -264,6 +265,7 @@ void settings_defaults(settings_t *s)
     snprintf(s->vol_orient, sizeof s->vol_orient, "normal");
     snprintf(s->hold_vol, sizeof s->hold_vol, "skip");
 }
+#endif
 
 /* ---- mock player (firmware/player API seam for browser/player_screen) ---- */
 

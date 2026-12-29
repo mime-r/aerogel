@@ -239,6 +239,9 @@ void library_cat_open(int cat);                /* set the category before pushin
 int  library_cat_selected(char *out, int cap); /* selected song's path, 0 = ok */
 
 void settings_screen_reload(void);   /* settings_load() into the live copy  */
+#ifdef BOARD_AP30
+void settings_screen_restore_palette(void); /* apply the loaded boot setting */
+#endif
 void settings_screen_store(void);    /* settings_save() the live copy       */
 /* Quick settings: apply + persist the playback modes immediately. */
 void settings_screen_set_shuffle(int on);
