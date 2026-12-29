@@ -57,6 +57,12 @@ charging bolt on USB power, a battery icon that fills with the charge, and
 the percentage. **Settings → System → Battery** shows the icon, the
 percentage or both.
 
+## Color palettes
+
+Press A on **Settings → Interface → Theme** to cycle through Mono, Classic,
+Paper and Night. The player remembers the choice on the SD card. The built-in
+layout works with all four palettes.
+
 ## Date & time and the scrobble log
 
 **Settings → System → Date & time** sets the clock: Up / Down picks a row,

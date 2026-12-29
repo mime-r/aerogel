@@ -262,6 +262,26 @@ void settings_screen_set_theme_applied(void (*cb)(void))
     s_theme_applied = cb;
 }
 
+#ifdef BOARD_AP30
+/* AP30 keeps the built-in layout and switches only the palette. */
+static void on_select_theme(void)
+{
+    int count = theme_count();
+    int next = 0;
+
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(theme_get()->name, theme_name(i)) == 0) {
+            next = (i + 1 == count) ? 0 : i + 1;
+            break;
+        }
+    }
+    if (theme_load_named(theme_name(next)) == 0) {
+        strcpy(s_settings.theme, theme_name(next));
+        settings_screen_store();
+        ui_invalidate_all();
+    }
+}
+#else
 /* BRNOMT-69: cycle the installed packages (not just the compiled palettes).
  * A package is applied atomically (palette + layout + home renderer). The
  * choice is written to RECHORD.CFG like every other visible setting, then the app syncs
@@ -310,6 +330,8 @@ static void on_select_theme(void)
     }
 }
 
+#endif
+
 /* ---- categories --------------------------------------------------------- */
 
 typedef enum {
@@ -350,11 +372,10 @@ static const setting_group_item_t s_playback_items[] = {
     { 0, 0, GROUP_KEY },
 };
 
-/* No Theme row: the AP30 has one look (ap_ui.c boots the built-in theme).
- * Hidden files is under System (ap_ui.c). */
 static const setting_group_item_t s_interface_items[] = {
     { "Brightness", "brightness", GROUP_KEY },
     { "Screen off (s)", "screen_off", GROUP_KEY },
+    { "Theme", 0, GROUP_THEME },
     { 0, 0, GROUP_KEY },
 };
 #else
@@ -1022,12 +1043,15 @@ static void activate_group_row(void)
     ui_invalidate_all();
 }
 
+#ifndef BOARD_AP30
 static int group_row_is_theme(void)
 {
     return s_group_view.cursor >= 0 &&
            s_group_view.cursor < s_group_model.item_count &&
            s_group_items[s_group_view.cursor].on_select == on_select_theme;
 }
+
+#endif
 
 /* Side effects of a schema key change (the on_select_N handlers' tails). */
 static void apply_key(int k)
@@ -1127,6 +1151,7 @@ static void settings_group_handle_event(const input_event_t *ev)
         return;
     }
 
+#ifndef BOARD_AP30
     /* The key driver emits PRESS when the key goes down and LONG only ~500 ms
      * later (services/input.c). Every Settings row acts on PRESS; the Theme
      * row cannot, because a hold would then cycle the package and open the
@@ -1153,6 +1178,7 @@ static void settings_group_handle_event(const input_event_t *ev)
             return;
         }
     }
+#endif
     if (ev->kind == INPUT_LONG || ev->kind == INPUT_RELEASE)
         return;                       /* listings act on PRESS/REPEAT only */
 
@@ -1188,7 +1214,7 @@ static void settings_group_handle_event(const input_event_t *ev)
         ui_invalidate_all();
         break;
     case KEY_SELECT:
-        activate_group_row();      /* only reached when not the Theme row */
+        activate_group_row();
         break;
     case KEY_BACK:
         ui_pop_screen();   /* back to the category list */

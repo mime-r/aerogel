@@ -2555,22 +2555,19 @@ void ap_ui_loop(void)
     /* After ui_init(): the hook invalidates the Now Playing rows. */
     player_set_callback(player_state_changed, 0);
     ap_clock_init();     /* ms clock for the input hold ladder */
-    /* Active package: the `theme=` id in rechord.cfg (empty = Mono). Settings
-     * reload first because the id lives there. */
     settings_screen_reload();
+#ifdef BOARD_AP30
+    /* Unknown package names and absent settings keep the default palette. */
+    (void)theme_load_named(settings_screen_get()->theme);
+    crash_boot(RC_BUILD);
+    log_printf("boot: %s palette '%s'", RC_BUILD, theme_get()->name);
+#else
     /* Per-theme option selections live in rechord.cfg (`theme_opts`); the
      * provider must be installed BEFORE the package is applied, otherwise the
      * theme would boot with its defaults instead of the saved choices. */
     settings_screen_theme_options_init();
     {
-#ifdef BOARD_AP30
-        /* One look on the AP30: the built-in theme and the big-row home. A
-         * theme id left in rechord.cfg by an older build is ignored, so the
-         * home (and the short More list under it) is always there. */
-        const char *theme_id = "";
-#else
         const char *theme_id = settings_screen_get()->theme;
-#endif
 
         if (theme_pkg_boot(RECHORD_THEMES_DIR, theme_id, "mono") != 0 ||
             (theme_id[0] != '\0' &&
@@ -2593,6 +2590,7 @@ void ap_ui_loop(void)
             log_printf("boot: theme ignored %d malformed option line(s)",
                        theme_opt_rejected());
     }
+#endif
     /* Volume is runtime state: the player owns it while playing, so load the
      * saved value into the player here and let the loop below persist later
      * changes. The settings view was already reloaded for the theme id. */
