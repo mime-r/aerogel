@@ -1038,18 +1038,18 @@ static void power_off(const char *reason, int save)
     board_power_off();               /* battery: the rail cut is a real off */
 }
 
-/* USB-storage power key (BRNOMT-91). The MSC loop's exit predicate used to be
- * the raw key level, so a HOLD while plugged in only left the session and the
- * user could never switch the player off with the cable in. Now: a short press
- * exits the session (as the screen says), a ~2 s hold exits AND powers off.
- * Time-based, because the MSC loop's pass rate is not the UI's. */
+/* USB power key (BRNOMT-91). A two-second hold exits and powers off.
+ * USB DAC and Echo storage exit on a tap. AP30 storage uses the tap for
+ * the backlight and leaves the USB session running. */
 static int s_usb_power_off;
-static int s_usb_power_hold;
 static int s_usb_key_down;
-static unsigned long s_usb_key_t0;
+static unsigned s_usb_key_t0;
 static uint32_t *s_usb_rd, *s_usb_wr;   /* live MSC counters, NULL = none */
 static uint32_t s_usb_shown = ~0u;
 static unsigned long s_usb_draw_t;
+#ifdef BOARD_AP30
+static int s_usb_storage_dark;
+#endif
 
 /* Refresh the MSC card's Activity row at most once a second, and only when
  * the counters moved: one 8-row flush, well inside the hosts' BOT timeouts. */
@@ -1079,38 +1079,52 @@ static void usb_activity_step(void)
 static void usb_power_reset(void)
 {
     s_usb_power_off = 0;
-    s_usb_power_hold = 0;
     s_usb_key_down = 0;
     s_usb_key_t0 = 0;
     s_usb_shown = 0;
     s_usb_draw_t = 0;
+#ifdef BOARD_AP30
+    s_usb_storage_dark = 0;
+#endif
 }
 
 static int usb_power_step(void)
 {
     usb_activity_step();
     if (keys_power()) {
+        unsigned now = ap_ms();
+
         if (!s_usb_key_down) {
             s_usb_key_down = 1;
-            s_usb_key_t0 = ap_ms();
+            s_usb_key_t0 = now;
         }
-        if ((unsigned long)(ap_ms() - s_usb_key_t0) >= 2000UL) {
-            s_usb_power_off = 1;      /* long hold: leave and turn off */
-            s_usb_power_hold = 1;
+        if (now - s_usb_key_t0 >= POWER_HOLD_MS) {
+            s_usb_power_off = 1;
             return 1;
         }
-        return 0;                     /* keep serving while it is held */
+        return 0;
     }
-    if (s_usb_key_down) {
-        s_usb_key_down = 0;           /* short press: just exit the session */
-        return 1;
+    if (!s_usb_key_down)
+        return 0;
+    s_usb_key_down = 0;
+#ifdef BOARD_AP30
+    /* The Activity counters are installed only for mass storage, not USB DAC. */
+    if (s_usb_rd) {
+        /* Ignore pulses shorter than the normal UI debouncer's window. */
+        if (ap_ms() - s_usb_key_t0 >= POWER_DEBOUNCE * KEYS_SCAN_MS) {
+            s_usb_storage_dark = !s_usb_storage_dark;
+            if (s_usb_storage_dark)
+                backlight_off();
+            else
+                backlight_on();
+        }
+        return 0;
     }
-    return 0;
+#endif
+    return 1;
 }
 
-/* MSC session: expose the user volume (LUN 0) and the SD card (LUN 1,
- * read-only) until eject/unplug/power key. Runs from the "USB storage"
- * menu entry AND automatically on the cable (VBUS) edge. */
+/* MSC session: expose the storage until eject, unplug or a power exit. */
 static const char *usb_exit_text(int r)
 {
     static const char *const k[] = {
@@ -1186,14 +1200,20 @@ static void usb_session(void)
         ui_pop_screen();
 
     usb_storage_card("USB storage", 0, 0, 0);
+#ifdef BOARD_AP30
+    hint("Power: light. Eject on PC.", "Hold Power 2 s to switch off.");
+#else
     hint("Eject on the PC or press Power.", "Hold Power 2 s to switch off.");
-    s_usb_rd = &rd;              /* live Activity row (usb_power_step) */
+#endif
+    s_usb_rd = &rd;              /* live Activity row during USB polling */
     s_usb_wr = &wr;
     s_pump_block = 1;            /* the PC owns the card now */
     r = usb_msc_run(luns, USB_LUNS, usb_power_step, &rd, &wr);
     s_pump_block = 0;
     s_usb_rd = s_usb_wr = 0;
 #ifdef BOARD_AP30
+    if (s_usb_storage_dark && !s_usb_power_off)
+        backlight_on();
     sd_probe();                  /* host may have written: re-read the FAT */
 #else
     fs_target_mount(0, "Internal", emmc_read, s_user);   /* host may have written */
@@ -1205,7 +1225,7 @@ static void usb_session(void)
      * connect, say) this is the device's half of the story, and the flush
      * writes it to /.rechord/LOG for the PC to read. */
     log_printf("usb: exit %d%s diag %08lx rd %lu wr %lu",
-               r, s_usb_power_hold ? " (power hold)" : "",
+               r, s_usb_power_off ? " (power hold)" : "",
                (unsigned long)usb_msc_diag, (unsigned long)rd,
                (unsigned long)wr);
     (void)log_flush("usb-exit");
@@ -1416,7 +1436,7 @@ static void usb_dac_entry(void)
     r = usb_dac_run(usb_power_step, &diag);
 #endif
     log_printf("usb-dac: exit %d%s alt %u cfg %u pkts %lu frames %lu drop %lu rep %lu",
-               r, s_usb_power_hold ? " (power hold)" : "",
+               r, s_usb_power_off ? " (power hold)" : "",
                diag.alt, diag.configured, (unsigned long)diag.packets,
                (unsigned long)diag.frames, (unsigned long)diag.dropped,
                (unsigned long)diag.repeated);
