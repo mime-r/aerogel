@@ -11,6 +11,20 @@ CFLAGS="${CFLAGS:--Wall -Werror -O1}"
 
 mkdir -p .work
 
+# Build the real AP30 Settings screen separately from the Echo Mini UI tests.
+# Only the display, services and unrelated Settings destinations are mocked.
+$CC $CFLAGS -DBOARD_AP30 -DUI_TEST_REAL_SETTINGS -I.. -I../.. -I../../services \
+    -I../../player -o .work/ap30_theme_tests \
+    test_ap30_theme.c ../ui.c ../settings_schema.c \
+    ../screens/settings_screen.c ../screens/menu_screen.c ../screens/theme_ui.c \
+    ../../services/settings.c ../../audio/dac_filter.c \
+    ../../theme/theme.c ../../theme/themes_builtin.c ../../theme/theme_pkg.c \
+    ../../theme/theme_file.c ../../theme/theme_runtime.c \
+    ../../theme/theme_assets.c ../../theme/theme_skin.c \
+    mock_display.c mock_services.c mock_eq.c -lm
+
+.work/ap30_theme_tests
+
 # The mocks replace the hardware/player/settings seams (mock_services.c is
 # the link seam for player_*/settings_*; mock_display.c captures draws).
 $CC $CFLAGS -I.. -I../.. -I../../services -I../../player -o .work/ui_tests \
